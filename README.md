@@ -19,6 +19,12 @@ Plain HTML/CSS/JS — no build step.
   to prefill name/brand/photo. Unknown products are named by hand.
 - **One tiny confirmation:** bought-on date (defaults to today, editable),
   expiry date from the pack, quantity, and Pantry/Fridge/Freezer.
+- **Expiry, as automatic as honesty allows** (a barcode alone never contains
+  the printed date, and database expiry fields are stale): GS1 payloads are
+  parsed when present; a "Read expiry date from pack" button OCRs the printed
+  stamp (Tesseract.js); and shelf-life learned from *your* previous packs of
+  the same barcode pre-fills a suggestion you glance-check against the stamp.
+  Product photos use the smallest Open Food Facts image, preloaded at lookup.
 - **Ticker list:** items sorted by soonest expiry, with calm "expires today /
   tomorrow / in N days" labels. Mark items used, edit dates, or remove them.
 - **Settings → Appearance:** calm light / calm dark / system. Default view
