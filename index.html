@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="PantryTicker — scan a barcode, see what's expiring, use it before it wastes. Calm, minimal, useful. Never addictive.">
+  <title>PantryTicker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">Pantry<span>Ticker</span></div>
+      <button type="button" class="text-btn" id="open-settings">Settings</button>
+    </header>
+
+    <main>
+      <div class="heading-row">
+        <h1>Expiring soon</h1>
+        <span class="count" id="count-label"></span>
+      </div>
+
+      <button type="button" class="scan-btn" id="scan-btn">Scan a barcode</button>
+
+      <form class="manual-row" id="manual-form">
+        <label class="sr-only" for="manual-code">Or type a barcode number</label>
+        <input id="manual-code" inputmode="numeric" autocomplete="off"
+               placeholder="Barcode number" aria-label="Barcode number">
+        <button type="submit" class="ghost-btn">Add</button>
+      </form>
+
+      <p class="status-line" id="status-line" role="status"></p>
+
+      <section id="list-wrap" aria-live="polite">
+        <ul class="items" id="items"></ul>
+        <div class="empty" id="empty-state">
+          <p class="empty-title">Nothing ticking right now.</p>
+          <p class="empty-sub">Scan a snack or grocery, confirm its dates — that's all.</p>
+        </div>
+      </section>
+
+      <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.</p>
+    </main>
+  </div>
+
+  <!-- Scanner -->
+  <div class="overlay" id="scanner" hidden>
+    <div class="scanner-head">
+      <span>Scan a barcode</span>
+      <button type="button" class="text-btn" id="scanner-close">Cancel</button>
+    </div>
+    <video id="scanner-video" playsinline muted></video>
+    <p class="scanner-hint">Point the camera at the barcode.</p>
+    <p class="scanner-error" id="scanner-error"></p>
+    <form class="manual-row scanner-manual" id="scanner-manual-form">
+      <label class="sr-only" for="scanner-code">Type barcode number</label>
+      <input id="scanner-code" inputmode="numeric" autocomplete="off" placeholder="Type the number instead">
+      <button type="submit" class="ghost-btn">Use code</button>
+    </form>
+  </div>
+
+  <!-- Confirm / edit sheet -->
+  <div class="overlay sheet-overlay" id="confirm-sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Confirm</h2>
+      <p class="sheet-note" id="lookup-note"></p>
+
+      <div class="field">
+        <label for="f-name">Name</label>
+        <input id="f-name" type="text" autocomplete="off" placeholder="e.g. Oat biscuits">
+      </div>
+      <p class="code-line" id="code-line"></p>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="f-purchase">Bought on</label>
+          <input id="f-purchase" type="date">
+        </div>
+        <div class="field">
+          <label for="f-expiry">Expires on</label>
+          <input id="f-expiry" type="date">
+        </div>
+      </div>
+
+      <div class="field-row">
+        <div class="field field-qty">
+          <label for="f-qty">Quantity</label>
+          <input id="f-qty" type="number" min="1" max="999" step="1" value="1">
+        </div>
+        <fieldset class="field field-place">
+          <legend>Keep in</legend>
+          <div class="chips" id="place-chips">
+            <label><input type="radio" name="place" value="Pantry" checked><span>Pantry</span></label>
+            <label><input type="radio" name="place" value="Fridge"><span>Fridge</span></label>
+            <label><input type="radio" name="place" value="Freezer"><span>Freezer</span></label>
+          </div>
+        </fieldset>
+      </div>
+
+      <p class="sheet-note" id="duplicate-note"></p>
+      <p class="form-error" id="form-error"></p>
+
+      <div class="sheet-actions">
+        <button type="button" class="text-btn" id="confirm-cancel">Cancel</button>
+        <button type="button" class="primary-btn" id="confirm-save">Save item</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div class="overlay sheet-overlay" id="settings-sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <h2 id="settings-title">Settings</h2>
+
+      <fieldset class="field">
+        <legend>Appearance</legend>
+        <div class="chips" id="theme-chips">
+          <label><input type="radio" name="theme" value="light"><span>Calm light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Calm dark</span></label>
+          <label><input type="radio" name="theme" value="system"><span>System</span></label>
+        </div>
+        <p class="sheet-note">The default view stays minimal either way — this only changes colours.</p>
+      </fieldset>
+
+      <div class="sheet-actions">
+        <button type="button" class="primary-btn" id="settings-close">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
