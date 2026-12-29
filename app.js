@@ -7,7 +7,9 @@
 
 const ITEMS_KEY = "pantryticker.items.v1";
 const THEME_KEY = "pantryticker.theme.v1";
+const SHELF_KEY = "pantryticker.shelflife.v1";
 const ZXING_URL = "https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js";
+const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -28,15 +30,20 @@ const els = {
   fExpiry: $("f-expiry"),
   fQty: $("f-qty"),
   settingsSheet: $("settings-sheet"),
+  dateScanner: $("date-scanner"),
+  dateVideo: $("date-video"),
+  dateStatus: $("date-status"),
 };
 
 let items = loadItems();
 let pending = null;      // { code, name, brand, image, found }
 let editingId = null;    // item id when editing, else null
+let expiryTouched = false;
 let scanStream = null;
 let scanReader = null;
 let scanRaf = null;
 let scanHandled = false;
+let dateStream = null;
 
 /* ---------- storage ---------- */
 
@@ -101,6 +108,124 @@ function daysLabel(diff) {
   if (diff === 0) return "expires today";
   if (diff === 1) return "tomorrow";
   return `${diff} days`;
+}
+
+/* ---------- shelf-life memory (your own packs teach the app) ---------- */
+
+function loadShelfLife() {
+  try {
+    const raw = localStorage.getItem(SHELF_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function rememberShelfLife(code, purchaseISO, expiryISO) {
+  if (!code || !purchaseISO || !expiryISO) return;
+  const p = parseISODate(purchaseISO);
+  const e = parseISODate(expiryISO);
+  if (!p || !e) return;
+  const days = Math.round((e - p) / 86400000);
+  if (days <= 0 || days > 3650) return;
+  const map = loadShelfLife();
+  map[code] = days;
+  try { localStorage.setItem(SHELF_KEY, JSON.stringify(map)); } catch (_) {}
+}
+
+function suggestedExpiryFor(code, purchaseISO) {
+  if (!code || !purchaseISO) return "";
+  const days = loadShelfLife()[code];
+  const p = parseISODate(purchaseISO);
+  if (!days || !p) return "";
+  const e = new Date(p);
+  e.setDate(e.getDate() + days);
+  return toISODate(e.getFullYear(), e.getMonth(), e.getDate());
+}
+
+/* ---------- printed-date parsing (OCR text + GS1) ---------- */
+
+function lastDayISO(year, month1to12) {
+  const d = new Date(year, month1to12, 0); // day 0 of next month = last day
+  return toISODate(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+function validISODate(y, m, d) {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return "";
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return "";
+  const now = new Date();
+  const max = new Date(now.getFullYear() + 6, now.getMonth(), now.getDate());
+  if (dt < new Date(2000, 0, 1) || dt > max) return "";
+  return toISODate(y, m - 1, d);
+}
+
+function expandYear(yy) {
+  yy = Number(yy);
+  return yy < 70 ? 2000 + yy : 1900 + yy;
+}
+
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
+
+function parsePrintedDate(text) {
+  if (!text) return "";
+  const raw = String(text).toUpperCase();
+  // Prefer dates near EXP / BEST BEFORE / USE BY keywords.
+  const contexts = [];
+  const ctxRe = /(EXP|BEST BEFORE|USE BY|BB|EXPIRY)[^0-9A-Z]{0,6}([0-9A-Z\-\/\.\s]{4,24})/g;
+  let m;
+  while ((m = ctxRe.exec(raw)) !== null) contexts.push(m[2]);
+  const candidates = [...contexts, raw];
+
+  for (const segment of candidates) {
+    // 12 JAN 27 / 12-JAN-2027
+    let mm = segment.match(/(\d{1,2})[\s\-\.](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{2,4})/);
+    if (mm && MONTHS[mm[2]]) {
+      const iso = validISODate(expandYear(mm[3].length === 2 ? mm[3] : mm[3].slice(2)), MONTHS[mm[2]], Number(mm[1]));
+      if (iso) return iso;
+    }
+    // JAN 2027 -> last day of that month (packs print month-year like this)
+    mm = segment.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{4})/);
+    if (mm && MONTHS[mm[1]]) {
+      const iso = lastDayISO(Number(mm[2]), MONTHS[mm[1]]);
+      if (iso) return iso;
+    }
+    // DD/MM/YYYY or DD/MM/YY (Indian pack format first)
+    mm = segment.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
+    if (mm) {
+      const iso = validISODate(mm[3].length === 2 ? expandYear(mm[3]) : Number(mm[3]), Number(mm[2]), Number(mm[1]));
+      if (iso) return iso;
+    }
+    // MM/YYYY or MM-YY -> last day of month
+    mm = segment.match(/\b(0?[1-9]|1[0-2])[\/\-.](\d{2,4})\b/);
+    if (mm) {
+      const y = mm[2].length === 2 ? expandYear(mm[2]) : Number(mm[2]);
+      const iso = lastDayISO(y, Number(mm[1]));
+      if (iso && parseISODate(iso) >= new Date(2000, 0, 1)) return iso;
+    }
+  }
+  return "";
+}
+
+function parseGS1(raw) {
+  // GS1 DataMatrix/QR payloads: (01)GTIN (17)YYMMDD expiry (11)production ...
+  const text = String(raw || "").replace(/\u001d/g, "");
+  const get = (ai) => {
+    const mm = text.match(new RegExp(`\\(${ai}\\)([0-9A-Za-z\\-]+)`));
+    return mm ? mm[1] : "";
+  };
+  let gtin = get("01").replace(/\D/g, "");
+  if (gtin.length === 14 && gtin.startsWith("00")) gtin = gtin.slice(2);
+  const exp = get("17");
+  let expiry = "";
+  if (/^\d{6}$/.test(exp)) {
+    const y = expandYear(exp.slice(0, 2));
+    const mo = Number(exp.slice(2, 4));
+    const d = Number(exp.slice(4, 6));
+    expiry = d === 0 ? lastDayISO(y, mo) : validISODate(y, mo, d);
+  }
+  return { gtin, expiry };
 }
 
 /* ---------- render ---------- */
@@ -241,10 +366,16 @@ async function lookupProduct(code) {
 
   const name = (p.product_name_en || p.product_name || "").trim();
   const brand = (p.brands || "").split(",")[0].trim();
+  // Smallest usable photo first: the 100px thumb is plenty for a 44px tile
+  // and loads fastest. Database "expiration_date" is deliberately NOT used:
+  // it is stale contributor data for someone else's pack, not yours.
+  const sel = p.selected_images && p.selected_images.front ? p.selected_images.front : {};
   const image =
-    p.image_front_small_url || p.image_front_url || p.image_url ||
-    (p.selected_images && p.selected_images.front &&
-     p.selected_images.front.display && p.selected_images.front.display.small) || "";
+    p.image_front_thumb_url ||
+    (sel.thumb && (sel.thumb.en || Object.values(sel.thumb)[0])) ||
+    p.image_front_small_url ||
+    (sel.small && (sel.small.en || Object.values(sel.small)[0])) ||
+    p.image_front_url || p.image_url || "";
 
   return { found: Boolean(name), name, brand, image: /^https:\/\//.test(image) ? image : "" };
 }
@@ -265,6 +396,7 @@ function getPlace() {
 function openConfirmSheet(product, existingItem) {
   pending = product;
   editingId = existingItem ? existingItem.id : null;
+  expiryTouched = false;
   els.formError.textContent = "";
   els.lookupNote.textContent = "";
   els.duplicateNote.textContent = "";
@@ -272,6 +404,24 @@ function openConfirmSheet(product, existingItem) {
   els.fName.value = product.name || "";
   els.fPurchase.value = existingItem ? (existingItem.purchaseDate || todayISO()) : todayISO();
   els.fExpiry.value = existingItem ? (existingItem.expiryDate || "") : "";
+
+  if (!existingItem) {
+    // Automatic expiry, best honest source first: GS1 barcode payload,
+    // then this product's shelf-life learned from your previous packs.
+    const suggested =
+      product.suggestedExpiry ||
+      suggestedExpiryFor(product.code, els.fPurchase.value);
+    if (suggested) {
+      els.fExpiry.value = suggested;
+      els.lookupNote.textContent =
+        "Expiry pre-filled — please glance at the pack stamp and adjust if it differs.";
+    }
+  }
+
+  if (product.image) {
+    const preloader = new Image(); // warm the photo while you confirm dates
+    preloader.src = product.image;
+  }
   els.fQty.value = existingItem ? String(existingItem.qty || 1) : "1";
   setPlace(existingItem ? (existingItem.place || "Pantry") : "Pantry");
 
@@ -281,6 +431,7 @@ function openConfirmSheet(product, existingItem) {
 
   if (!editingId && !product.found && product.code) {
     els.lookupNote.textContent =
+      (els.lookupNote.textContent ? els.lookupNote.textContent + " " : "") +
       "Not in Open Food Facts yet — name it yourself. (Contributing it back comes later; nothing is uploaded now.)";
   }
 
@@ -356,13 +507,16 @@ function saveFromSheet() {
     }
   }
 
+  rememberShelfLife(pending && pending.code ? pending.code : "", purchaseDate, expiryDate);
   saveItems();
   closeConfirmSheet();
   render();
 }
 
 async function handleCode(rawCode) {
-  const code = String(rawCode || "").replace(/[\s-]/g, "");
+  // GS1 payloads (DataMatrix/QR) carry GTIN + sometimes expiry inside.
+  const gs1 = parseGS1(rawCode);
+  const code = gs1.gtin || String(rawCode || "").replace(/[\s-]/g, "");
   if (code.length < 6) {
     setStatus("That doesn't look like a full barcode — check the number and try again.");
     return;
@@ -379,6 +533,7 @@ async function handleCode(rawCode) {
     setStatus("Couldn't reach the product database — you can still add it by hand.");
   }
   product.code = code;
+  if (gs1.expiry) product.suggestedExpiry = gs1.expiry;
   setStatus("");
   openConfirmSheet(product, null);
 }
@@ -418,7 +573,7 @@ async function startScanner() {
       let detector = null;
       try {
         detector = new window.BarcodeDetector({
-          formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39"],
+          formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code", "data_matrix", "aztec"],
         });
       } catch (_) {
         detector = new window.BarcodeDetector();
@@ -475,6 +630,81 @@ function stopScanner(keepOverlay) {
   if (!keepOverlay) els.scanner.hidden = true;
 }
 
+/* ---------- printed-date scanner (OCR via Tesseract.js) ---------- */
+
+function loadTesseract() {
+  if (window.Tesseract && window.Tesseract.recognize) return Promise.resolve(window.Tesseract);
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = TESSERACT_URL;
+    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Tesseract unavailable"));
+    script.onerror = () => reject(new Error("Tesseract failed to load"));
+    document.head.appendChild(script);
+  });
+}
+
+async function startDateScanner() {
+  els.dateStatus.textContent = "";
+  els.dateScanner.hidden = false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    els.dateStatus.textContent = "Camera isn't available here — type the date instead.";
+    return;
+  }
+  try {
+    dateStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" },
+      audio: false,
+    });
+    els.dateVideo.srcObject = dateStream;
+    await els.dateVideo.play();
+  } catch (_) {
+    els.dateStatus.textContent = "Couldn't start the camera (permission denied?). Type the date instead.";
+    stopDateScanner(true);
+  }
+}
+
+function stopDateScanner(keepOverlay) {
+  if (dateStream) {
+    dateStream.getTracks().forEach((t) => t.stop());
+    dateStream = null;
+  }
+  if (els.dateVideo) els.dateVideo.srcObject = null;
+  if (!keepOverlay) els.dateScanner.hidden = true;
+}
+
+async function capturePrintedDate() {
+  const btn = $("date-capture");
+  if (!dateStream) return;
+  btn.disabled = true;
+  els.dateStatus.textContent = "Reading the date… (first read downloads the OCR engine, ~seconds)";
+  try {
+    const video = els.dateVideo;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / (video.videoWidth || 1280));
+    canvas.width = Math.max(1, Math.round((video.videoWidth || 1280) * scale));
+    canvas.height = Math.max(1, Math.round((video.videoHeight || 960) * scale));
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const Tesseract = await loadTesseract();
+    const { data } = await Tesseract.recognize(canvas, "eng");
+    const iso = parsePrintedDate(data && data.text ? data.text : "");
+    if (iso) {
+      els.fExpiry.value = iso;
+      expiryTouched = true;
+      stopDateScanner();
+      els.lookupNote.textContent = "Date read from the pack — please check it matches the stamp.";
+      setStatus("Expiry read from the pack.");
+    } else {
+      els.dateStatus.textContent =
+        "Couldn't read a date there. Get closer, add light, or type the date — typing always works.";
+    }
+  } catch (_) {
+    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Type the date instead.";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /* ---------- theme / settings ---------- */
 
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -501,6 +731,9 @@ systemDark.addEventListener("change", () => {
 
 $("scan-btn").addEventListener("click", startScanner);
 $("scanner-close").addEventListener("click", () => stopScanner());
+$("scan-date-btn").addEventListener("click", startDateScanner);
+$("date-scanner-close").addEventListener("click", () => stopDateScanner());
+$("date-capture").addEventListener("click", capturePrintedDate);
 
 $("manual-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -517,6 +750,14 @@ $("scanner-manual-form").addEventListener("submit", (e) => {
   scanHandled = true;
   stopScanner();
   handleCode(code);
+});
+
+els.fExpiry.addEventListener("input", () => { expiryTouched = true; });
+els.fPurchase.addEventListener("change", () => {
+  if (editingId || expiryTouched || !pending) return;
+  const suggested =
+    pending.suggestedExpiry || suggestedExpiryFor(pending.code, els.fPurchase.value);
+  if (suggested) els.fExpiry.value = suggested;
 });
 
 $("confirm-cancel").addEventListener("click", closeConfirmSheet);
@@ -545,7 +786,8 @@ document.querySelectorAll('input[name="theme"]').forEach((r) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!els.confirmSheet.hidden) closeConfirmSheet();
+  if (!els.dateScanner.hidden) stopDateScanner();
+  else if (!els.confirmSheet.hidden) closeConfirmSheet();
   else if (!els.settingsSheet.hidden) els.settingsSheet.hidden = true;
   else if (!els.scanner.hidden) stopScanner();
 });
