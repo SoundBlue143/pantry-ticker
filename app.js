@@ -216,7 +216,7 @@ function parseGS1(raw) {
     return mm ? mm[1] : "";
   };
   let gtin = get("01").replace(/\D/g, "");
-  if (gtin.length === 14 && gtin.startsWith("00")) gtin = gtin.slice(2);
+  if (gtin.length === 14 && gtin.startsWith("0")) gtin = gtin.slice(1); // GTIN-14 -> EAN-13
   const exp = get("17");
   let expiry = "";
   if (/^\d{6}$/.test(exp)) {
