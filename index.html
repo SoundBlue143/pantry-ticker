@@ -50,7 +50,7 @@
       <span>Scan a barcode</span>
       <button type="button" class="text-btn" id="scanner-close">Cancel</button>
     </div>
-    <video id="scanner-video" playsinline muted></video>
+    <video id="scanner-video" class="scanner-video" playsinline muted></video>
     <p class="scanner-hint">Point the camera at the barcode.</p>
     <p class="scanner-error" id="scanner-error"></p>
     <form class="manual-row scanner-manual" id="scanner-manual-form">
@@ -98,6 +98,7 @@
         </fieldset>
       </div>
 
+      <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Read expiry date from pack</button>
       <p class="sheet-note" id="duplicate-note"></p>
       <p class="form-error" id="form-error"></p>
 
@@ -106,6 +107,18 @@
         <button type="button" class="primary-btn" id="confirm-save">Save item</button>
       </div>
     </div>
+  </div>
+
+  <!-- Printed-date scanner (OCR) -->
+  <div class="overlay" id="date-scanner" hidden>
+    <div class="scanner-head">
+      <span>Read the printed date</span>
+      <button type="button" class="text-btn" id="date-scanner-close">Cancel</button>
+    </div>
+    <video id="date-video" class="scanner-video" playsinline muted></video>
+    <p class="scanner-hint">Hold the camera close to the EXP / BEST BEFORE stamp, then capture.</p>
+    <p class="scanner-error" id="date-status"></p>
+    <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
   </div>
 
   <!-- Settings -->
