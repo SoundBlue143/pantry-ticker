@@ -11,14 +11,17 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.3.0 — functionality test** (footer-labelled in the app).
-This round: the capture lens shows its working — the frozen frame is
-targeted around the USE BY date (located by OCR word positions, so the PKD
-date in the next column is never picked), turns grayscale+contrast while
-just that crop is cleaned and re-read, then highlights the exact token that
-was read before storing it. Parsing handles `USE BY` labels, spaced dates
-(`28 5 2027`), compact dates (`285 2027`, `3010 2026`), ignores time lines,
-and never guesses PKD/MFG dates.
+**Build: v0.4.0 — functionality test** (footer-labelled in the app).
+This round: a global extraction pipeline replaces packet-specific aiming.
+The whole frame is OCR'd twice (original + cleaned); relevant label/date
+lines are filtered from decoration ("Music Time", packet art) generically;
+the stamp line band is auto-cropped, cleaned (grayscale+contrast), and
+re-read. Detected fields are presented for confirmation — title + date
+(e.g. `USE BY — 28 May 2027`, `PKD — 30 Oct 2026`) beside your pack photo —
+with manual **Expires on** and **Packaged on** fields always available.
+Parsing handles `USE BY` labels, spaced dates (`28 5 2027`), compact dates
+(`285 2027`, `3010 2026`), ignores time lines, and never guesses PKD/MFG
+dates as expiry.
 
 - **Barcode-first input:** camera scanning via the browser `BarcodeDetector`
   API, falling back to the open-source ZXing library. Typing the number
