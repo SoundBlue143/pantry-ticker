@@ -30,6 +30,11 @@
         <button type="submit" class="ghost-btn">Add</button>
       </form>
 
+      <div class="upload-row">
+        <button type="button" class="text-btn" id="upload-test-btn">Test with a pack photo</button>
+        <input type="file" id="upload-test-input" accept="image/*" hidden>
+      </div>
+
       <p class="status-line" id="status-line" role="status"></p>
 
       <section id="list-wrap" aria-live="polite">
@@ -41,7 +46,7 @@
       </section>
 
       <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.7.0</span></p>
+      <span class="build-label">Functionality test · v0.8.0</span></p>
     </main>
   </div>
 
@@ -156,8 +161,20 @@
     <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
     <div class="date-actions">
       <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates manually</button>
+      <button type="button" class="ghost-btn" id="date-upload-btn">Upload image</button>
       <button type="button" class="ghost-btn" id="torch-btn" aria-pressed="false" hidden>Torch</button>
     </div>
+    <input type="file" id="date-upload-input" accept="image/*" hidden>
+  </div>
+
+  <!-- Enlarged pack photo -->
+  <div class="overlay photo-lightbox" id="photo-lightbox" hidden>
+    <div class="scanner-head">
+      <span>Your pack photo</span>
+      <button type="button" class="text-btn" id="lightbox-close">Close</button>
+    </div>
+    <img id="lightbox-img" alt="Your pack photo, enlarged">
+    <p class="scanner-hint">Tap anywhere to close</p>
   </div>
 
   <!-- Settings -->
