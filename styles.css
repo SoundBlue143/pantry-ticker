@@ -167,6 +167,11 @@ body {
 .chips input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .form-error { min-height: 1.2em; margin: 0 0 10px; font-size: 13.5px; color: var(--warn-ink); }
+.unlabelled-row { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--accent-soft); }
+.unlabelled-row[hidden] { display: none; }
+.unlabelled-row .sheet-note { margin-bottom: 8px; color: var(--ink); }
+.unlabelled-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.unlabelled-actions .ghost-btn { flex: 1; font-size: 13.5px; padding: 9px 10px; background: var(--surface); }
 
 .photo-compare { display: flex; gap: 12px; margin: 0 0 16px; }
 .photo-compare[hidden] { display: none; }
