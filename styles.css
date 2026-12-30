@@ -123,6 +123,15 @@ body {
 .empty-sub { margin: 0; color: var(--muted); font-size: 14px; }
 .items:not(:empty) + .empty { display: none; }
 
+.upload-row { text-align: center; margin-top: 2px; }
+.upload-row .text-btn { text-decoration: underline; text-underline-offset: 3px; }
+.photo-lightbox { align-items: center; }
+#lightbox-img {
+  max-width: 100%; max-height: calc(100dvh - 170px); object-fit: contain;
+  border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface);
+}
+#pack-photo { cursor: zoom-in; }
+.thumb { cursor: pointer; }
 .foot-note { margin-top: 22px; font-size: 12.5px; color: var(--muted); text-align: center; }
 .build-label { font-size: 12px; letter-spacing: 0.02em; }
 
