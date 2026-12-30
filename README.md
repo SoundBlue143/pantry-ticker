@@ -11,7 +11,11 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.5.0 — functionality test** (footer-labelled in the app).
+**Build: v0.5.1 — functionality test** (footer-labelled in the app).
+v0.5.1 fixes a real-packet parser bug: a fused date+time token
+(`28/5/2720:09`) produced the nonsense date 31 May 2720 via an unbounded
+month/year fallback. Years are now plausibility-bounded (2000 to +6 years)
+everywhere, with fused two-digit-year reinterpretation.
 Primary OCR is now PaddleOCR (PP-OCRv5 via ONNX Runtime Web, lazy-loaded
 from CDN on first capture) — a scene-text detector built for real photos
 (skew, gloss, clutter) — with the tuned Tesseract global pipeline kept as
