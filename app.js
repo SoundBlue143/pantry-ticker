@@ -35,6 +35,11 @@ const els = {
   dateVideo: $("date-video"),
   dateStatus: $("date-status"),
   dateProductLine: $("date-product-line"),
+  guideFrame: $("guide-frame"),
+  sharpRow: $("sharp-row"),
+  sharpFill: $("sharp-fill"),
+  torchBtn: $("torch-btn"),
+  engineNote: $("engine-note"),
   dateStage: $("date-stage"),
   dateFrozen: $("date-frozen"),
   scanTarget: $("scan-target"),
@@ -55,6 +60,8 @@ let scanReader = null;
 let scanRaf = null;
 let scanHandled = false;
 let dateStream = null;
+let sharpTimer = null;
+let torchOn = false;
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 function animationPause(ms) {
   return new Promise((resolve) => setTimeout(resolve, REDUCED_MOTION ? 60 : ms));
@@ -592,6 +599,11 @@ function saveFromSheet() {
   const purchaseDate = els.fPurchase.value || todayISO();
   const expiryDate = els.fExpiry.value || "";
   const packagedDate = els.fPackaged.value || "";
+  if (packagedDate && expiryDate && packagedDate >= expiryDate) {
+    els.formError.textContent = "Packaged date must be before the expiry date. Fix Packaged on, or clear it if that read was wrong.";
+    els.fPackaged.focus();
+    return;
+  }
   const qty = Math.max(1, parseInt(els.fQty.value, 10) || 1);
   const place = getPlace();
 
@@ -691,6 +703,7 @@ function loadZXing() {
 }
 
 async function startScanner() {
+  schedulePaddlePreload();
   scanHandled = false;
   els.scannerError.textContent = "";
   els.scanner.hidden = false;
@@ -782,7 +795,110 @@ function loadTesseract() {
   });
 }
 
+function grabFrameCanvas(video) {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 1600 / (video.videoWidth || 1600));
+  canvas.width = Math.max(1, Math.round((video.videoWidth || 1600) * scale));
+  canvas.height = Math.max(1, Math.round((video.videoHeight || 1200) * scale));
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+// Laplacian variance on a downscaled copy: higher means sharper text.
+function frameSharpness(source) {
+  try {
+    const w = 240;
+    const h = Math.max(1, Math.round((w * (source.videoHeight || source.height)) / (source.videoWidth || source.width || w)));
+    const small = document.createElement("canvas");
+    small.width = w;
+    small.height = h;
+    const sx = small.getContext("2d", { willReadFrequently: true });
+    sx.drawImage(source, 0, 0, w, h);
+    const d = sx.getImageData(0, 0, w, h).data;
+    const gray = new Float32Array(w * h);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      gray[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+    let sum = 0;
+    let sumSq = 0;
+    let n = 0;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y * w + x;
+        const lap = gray[idx - 1] + gray[idx + 1] + gray[idx - w] + gray[idx + w] - 4 * gray[idx];
+        sum += lap;
+        sumSq += lap * lap;
+        n++;
+      }
+    }
+    if (!n) return 0;
+    const mean = sum / n;
+    return sumSq / n - mean * mean;
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function grabBurstFrames(video) {
+  const frames = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 140));
+    if (!dateStream) break;
+    const canvas = grabFrameCanvas(video);
+    frames.push({ canvas, score: frameSharpness(canvas) });
+  }
+  frames.sort((a, b) => b.score - a.score);
+  return frames.length ? frames : [{ canvas: grabFrameCanvas(video), score: 0 }];
+}
+
+function startSharpnessMeter() {
+  stopSharpnessMeter();
+  els.sharpRow.hidden = false;
+  sharpTimer = setInterval(() => {
+    if (!dateStream || els.dateScanner.hidden || !els.dateFrozen.hidden) return;
+    const pct = Math.max(0, Math.min(100, Math.round((frameSharpness(els.dateVideo) / 180) * 100)));
+    els.sharpFill.style.width = pct + "%";
+    els.sharpFill.classList.toggle("sharp-ok", pct >= 60);
+  }, 350);
+}
+
+function stopSharpnessMeter() {
+  if (sharpTimer) {
+    clearInterval(sharpTimer);
+    sharpTimer = null;
+  }
+  if (els.sharpRow) els.sharpRow.hidden = true;
+  if (els.sharpFill) els.sharpFill.style.width = "0%";
+}
+
+async function setupTorch() {
+  torchOn = false;
+  els.torchBtn.hidden = true;
+  els.torchBtn.setAttribute("aria-pressed", "false");
+  els.torchBtn.classList.remove("torch-on");
+  try {
+    const track = dateStream && dateStream.getVideoTracks()[0];
+    const caps = track && track.getCapabilities ? track.getCapabilities() : null;
+    if (caps && caps.torch) els.torchBtn.hidden = false;
+  } catch (_) { /* torch unsupported here — button stays hidden */ }
+}
+
+async function toggleTorch() {
+  const track = dateStream && dateStream.getVideoTracks()[0];
+  if (!track) return;
+  const next = !torchOn;
+  try {
+    await track.applyConstraints({ advanced: [{ torch: next }] });
+    torchOn = next;
+    els.torchBtn.setAttribute("aria-pressed", String(torchOn));
+    els.torchBtn.classList.toggle("torch-on", torchOn);
+  } catch (_) {
+    els.torchBtn.hidden = true;
+  }
+}
+
 async function startDateScanner() {
+  schedulePaddlePreload();
   els.dateStatus.textContent = "";
   const label = pending
     ? ([pending.name, pending.brand].filter(Boolean).join(" · ") || pending.code || "")
@@ -802,6 +918,8 @@ async function startDateScanner() {
     });
     els.dateVideo.srcObject = dateStream;
     await els.dateVideo.play();
+    setupTorch();
+    startSharpnessMeter();
   } catch (_) {
     els.dateStatus.textContent = "Couldn't start the camera (permission denied?). Type the date instead.";
     stopDateScanner(true);
@@ -809,6 +927,8 @@ async function startDateScanner() {
 }
 
 function stopDateScanner(keepOverlay) {
+  stopSharpnessMeter();
+  torchOn = false;
   if (dateStream) {
     dateStream.getTracks().forEach((t) => t.stop());
     dateStream = null;
@@ -1047,15 +1167,18 @@ function findDateTarget(words, kind) {
          isFragment(boxes[hi + 1]) && !isTimeToken(boxes[hi + 1].word)) hi++;
   let tokenBox = boxes[lo].box;
   const tokenWords = [];
+  let tokenScore = boxes[lo].word.confidence || 0;
   for (let i = lo; i <= hi; i++) {
     tokenBox = unionBox(tokenBox, boxes[i].box);
     tokenWords.push(boxes[i].word.text);
+    tokenScore = Math.min(tokenScore, boxes[i].word.confidence || 0);
   }
 
   return {
     box: anchor ? unionBox(anchor.box, tokenBox) : tokenBox,
     tokenBox,
     tokenText: tokenWords.join(" "),
+    tokenScore,
     labelText: anchor ? anchor.labelText : "",
     title: targetTitle(anchor ? anchor.labelText : "", kind),
   };
@@ -1141,6 +1264,7 @@ function findLineBandTarget(words) {
       box: unionBox(labelBox, tokenBox),
       tokenBox,
       tokenText: tokenWords.join(" "),
+      tokenScore: cand.confidence || 0,
       labelText,
       title: targetTitle(labelText, "expiry"),
     };
@@ -1179,17 +1303,46 @@ function cropCanvasToBox(canvas, box) {
 const PADDLEOCR_URL = "https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm";
 let paddleOcrPromise = null;
 
+const ENGINE_CACHE_KEY = "pantryticker.enginecache.v1";
+
 function loadPaddleOcr() {
   if (!paddleOcrPromise) {
     paddleOcrPromise = (async () => {
       const mod = await import(PADDLEOCR_URL);
       const P = mod.PaddleOCR || mod.default;
       if (!P || typeof P.create !== "function") throw new Error("PaddleOCR unavailable");
-      return P.create({ lang: "en", ocrVersion: "PP-OCRv5", ortOptions: { backend: "auto" } });
+      const ocr = await P.create({ lang: "en", ocrVersion: "PP-OCRv5", ortOptions: { backend: "auto" } });
+      try {
+        localStorage.setItem(ENGINE_CACHE_KEY, JSON.stringify({ engine: "PP-OCRv5", at: new Date().toISOString() }));
+      } catch (_) {}
+      return ocr;
     })();
     paddleOcrPromise.catch(() => { paddleOcrPromise = null; });
   }
   return paddleOcrPromise;
+}
+
+// Warm the engine while the user is aiming the camera / scanning the
+// barcode, so the capture tap itself never waits on a download. The
+// service worker (sw.js) persists the CDN assets in Cache Storage;
+// request persistent storage so the cache is not evicted under pressure.
+function schedulePaddlePreload() {
+  if (!paddleOcrPromise) {
+    loadPaddleOcr().catch(() => {});
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (_) {}
+  }
+}
+
+function updateEngineNote() {
+  let cached = false;
+  try { cached = Boolean(localStorage.getItem(ENGINE_CACHE_KEY)); } catch (_) {}
+  els.engineNote.textContent = cached
+    ? "Smart OCR model is cached on this device — stamp captures start instantly."
+    : "Smart OCR model downloads once on first stamp scan, then stays cached on this device.";
 }
 
 async function paddleWords(ocr, canvas) {
@@ -1406,6 +1559,7 @@ function showFrozenFrame(canvas) {
   els.dateFrozen.classList.remove("reading");
   els.scanTarget.hidden = true;
   els.foundBox.hidden = true;
+  els.guideFrame.hidden = true;
   els.dateVideo.hidden = true;
 }
 
@@ -1415,6 +1569,7 @@ function restoreLiveVideo() {
   els.scanTarget.hidden = true;
   els.foundBox.hidden = true;
   els.dateStage.style.aspectRatio = "";
+  els.guideFrame.hidden = false;
   els.dateVideo.hidden = false;
 }
 
@@ -1425,11 +1580,9 @@ async function capturePrintedDate() {
   els.dateStatus.textContent = "Looking for the date stamp… (first read downloads the OCR engine, ~seconds)";
   try {
     const video = els.dateVideo;
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1600 / (video.videoWidth || 1600));
-    canvas.width = Math.max(1, Math.round((video.videoWidth || 1600) * scale));
-    canvas.height = Math.max(1, Math.round((video.videoHeight || 1200) * scale));
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    els.dateStatus.textContent = "Steady… capturing a few frames…";
+    const frames = await grabBurstFrames(video);
+    const canvas = frames[0].canvas;
 
     // Keep this very photo: it becomes the item's pack photo and stays
     // visible in the confirm sheet, so the stamp can be checked by eye.
@@ -1440,7 +1593,7 @@ async function capturePrintedDate() {
     // contrast while the targeted crop is cleaned and read, then
     // highlight the exact token that was read before storing it.
     showFrozenFrame(canvas);
-    const result = await processStampCanvas(canvas, {
+    let result = await processStampCanvas(canvas, {
       onLoading: () => {
         els.dateStatus.textContent = "Loading smart OCR model (first time only — please wait, then it's instant)…";
       },
@@ -1457,6 +1610,33 @@ async function capturePrintedDate() {
         els.dateFrozen.classList.add("reading");
       },
     });
+
+    // Consensus: if the sharpest frame found nothing, or its date token
+    // was low-confidence, read the next-best frame too and compare.
+    let secondIso = "";
+    const lowConfidence = !result.target ||
+      typeof result.target.tokenScore !== "number" || result.target.tokenScore < 75;
+    if ((!result.iso || lowConfidence) && frames[1]) {
+      els.dateStatus.textContent = "Trying another frame…";
+      try {
+        const second = await processStampCanvas(frames[1].canvas, {});
+        if (second.iso) secondIso = second.iso;
+        if (!result.iso && second.iso) result = second;
+        if (!result.packagedIso && second.packagedIso) result.packagedIso = second.packagedIso;
+        if (!result.packagedTitle && second.packagedTitle) result.packagedTitle = second.packagedTitle;
+      } catch (_) { /* the sharpest frame's result stands */ }
+    }
+
+    // Validation, pharma-style: a packaged date that does not precede the
+    // expiry date is a misread, never a fact — blank it and warn.
+    let validationWarning = "";
+    if (result.iso && result.packagedIso && result.packagedIso >= result.iso) {
+      validationWarning = "Packaged date read doesn't precede expiry — left blank for you to check.";
+      result.packagedIso = "";
+    }
+    if (result.iso && secondIso && secondIso !== result.iso) {
+      validationWarning += `${validationWarning ? " " : ""}Frames disagreed on USE BY (${prettyDate(result.iso)} vs ${prettyDate(secondIso)}) — please check the packet.`;
+    }
 
     const isoDate = result.iso ? parseISODate(result.iso) : null;
     const isoPlausible = Boolean(isoDate && plausibleYear(isoDate.getFullYear()));
@@ -1478,7 +1658,8 @@ async function capturePrintedDate() {
         detected.push(`${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}`);
       }
       els.lookupNote.textContent =
-        `Detected in your photo: ${detected.join(" · ")}. Please check against the packet before saving.`;
+        `Detected in your photo: ${detected.join(" · ")}. Please check against the packet before saving.` +
+        (validationWarning ? ` ${validationWarning}` : "");
       setStatus("Dates detected from your pack photo.");
     } else if (result.packagedIso) {
       els.fPackaged.value = result.packagedIso;
@@ -1535,6 +1716,7 @@ $("scan-date-btn").addEventListener("click", startDateScanner);
 $("date-scanner-close").addEventListener("click", () => stopDateScanner());
 $("date-capture").addEventListener("click", capturePrintedDate);
 $("date-manual-btn").addEventListener("click", () => stopDateScanner());
+$("torch-btn").addEventListener("click", toggleTorch);
 
 $("manual-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1568,6 +1750,7 @@ els.confirmSheet.addEventListener("click", (e) => {
 });
 
 $("open-settings").addEventListener("click", () => {
+  updateEngineNote();
   els.settingsSheet.hidden = false;
 });
 $("settings-close").addEventListener("click", () => {
@@ -1596,4 +1779,5 @@ document.addEventListener("keydown", (e) => {
 /* ---------- init ---------- */
 
 applyTheme();
+updateEngineNote();
 render();
