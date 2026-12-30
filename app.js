@@ -31,6 +31,8 @@ const els = {
   fPackaged: $("f-packaged"),
   unlabelledRow: $("unlabelled-row"),
   unlabelledText: $("unlabelled-text"),
+  photoLightbox: $("photo-lightbox"),
+  lightboxImg: $("lightbox-img"),
   fQty: $("f-qty"),
   settingsSheet: $("settings-sheet"),
   dateScanner: $("date-scanner"),
@@ -218,8 +220,8 @@ function tryDMY(day, month, year) {
 
 // Year interpretations for a captured year group. A 4-digit group beyond
 // the plausible window (2000..next 6 years) usually means a 2-digit year
-// fused with the following time digits by OCR, e.g. "28/5/2720:09" is
-// 28/5/27 + 20:09 — so try the full year, then first-two and last-two
+// fused with the following time digits by OCR, e.g. a "DD/MM/YYHH:MM"
+// token — so try the full year, then first-two and last-two
 // digits as YY. This killed the "31 May 2720" bug from the real packet.
 function tryDateWithYear(day, month, yearStr) {
   const variants = [];
@@ -367,6 +369,14 @@ function renderItem(item) {
   const li = document.createElement("li");
   li.className = "item";
 
+  const openEdit = () => openConfirmSheet({
+    code: item.code || "",
+    name: item.name,
+    brand: item.brand || "",
+    image: item.image || "",
+    found: true,
+  }, item);
+
   // The user's own pack photo is the item's face; database photo is fallback.
   const primarySrc = item.packPhoto || item.image || "";
   const fallbackSrc = item.packPhoto && item.image ? item.image : "";
@@ -388,6 +398,7 @@ function renderItem(item) {
       fb.textContent = (item.name.trim()[0] || "?").toUpperCase();
       thumb.replaceWith(fb);
     });
+    thumb.addEventListener("click", openEdit);
   } else {
     thumb.textContent = (item.name.trim()[0] || "?").toUpperCase();
     thumb.setAttribute("aria-hidden", "true");
@@ -421,13 +432,7 @@ function renderItem(item) {
     render();
   });
 
-  const editBtn = makeTextButton("Edit dates", () => openConfirmSheet({
-    code: item.code || "",
-    name: item.name,
-    brand: item.brand || "",
-    image: item.image || "",
-    found: true,
-  }, item));
+  const editBtn = makeTextButton("Edit dates", openEdit);
 
   const removeBtn = makeTextButton("Remove", null);
   let armed = false;
@@ -1179,7 +1184,7 @@ function findDateTarget(words, kind, excludeBoxes) {
       const overlapY = Math.min(cb.y1, ab.y1) - Math.max(cb.y0, ab.y0);
       let score = null;
       if (overlapY > 0.2 * Math.min(ch, ah) && cb.x0 >= ab.x0 - 4) {
-        // Same-row-right is primary for expiry labels ("USE BY: 28/5/27"),
+        // Same-row-right is primary for expiry labels ("USE BY: <date>"),
         // but for packaged labels the stamped date below the label must
         // win over another column's date sitting to the right.
         score = Math.max(0, cb.x0 - ab.x1) + (packagedKind ? 2000 : 0);
@@ -1396,6 +1401,15 @@ function findLineBandTarget(words) {
   return null;
 }
 
+function labelledTitleInText(text, kind) {
+  const raw = String(text || "").toUpperCase();
+  const re = kind === "packaged"
+    ? /(MANUFACTURED|PACKED|PKD|MFG|MFD)/
+    : /(USE\s*BY|BEST\s*BEFORE|BEST\s*BY|EXPIRY|EXP|BBE)/;
+  const m = raw.match(re);
+  return m ? targetTitle(m[0], kind) : "";
+}
+
 function parsePackagedDate(text) {
   if (!text) return "";
   const raw = String(text).toUpperCase();
@@ -1567,8 +1581,8 @@ async function processStampCanvas(canvas, hooks) {
         return {
           iso,
           packagedIso,
-          useByTitle: target ? (target.title || "USE BY") : "",
-          packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : "",
+          useByTitle: target ? (target.title || "USE BY") : labelledTitleInText(cropText, "expiry"),
+          packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : labelledTitleInText(cropText, "packaged"),
           text: cropText,
           target,
           packagedTarget,
@@ -1693,8 +1707,8 @@ async function processWithTesseract(canvas, hooks) {
   return {
     iso,
     packagedIso,
-    useByTitle: target ? (target.title || "USE BY") : "",
-    packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : "",
+    useByTitle: target ? (target.title || "USE BY") : labelledTitleInText(regionText, "expiry"),
+    packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : labelledTitleInText(regionText + "\n" + texts.join("\n"), "packaged"),
     text: regionText || texts.join("\n"),
     target,
     packagedTarget,
@@ -1730,17 +1744,84 @@ function restoreLiveVideo() {
   els.dateVideo.hidden = false;
 }
 
+async function imageFileToCanvas(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error("decode failed"));
+      img.src = url;
+    });
+    const naturalW = img.naturalWidth || 1600;
+    const naturalH = img.naturalHeight || 1200;
+    const scale = Math.min(1, 1600 / Math.max(naturalW, naturalH));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(naturalW * scale));
+    canvas.height = Math.max(1, Math.round(naturalH * scale));
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Test path: upload a pack photo (downloaded or from the gallery) and run
+// exactly the same targeted pipeline as a live capture — for checking
+// products not in hand. Nothing here is product-specific.
+async function handleUploadedImageFile(file) {
+  if (!file) return;
+  schedulePaddlePreload();
+  let canvas;
+  try {
+    canvas = await imageFileToCanvas(file);
+  } catch (_) {
+    setStatus("Couldn't read that image format — try a JPG or PNG photo.");
+    return;
+  }
+  if (els.confirmSheet.hidden) {
+    openConfirmSheet({ code: "", name: "", brand: "", image: "", found: false }, null);
+  }
+  els.dateScanner.hidden = false;
+  els.dateStatus.textContent = "Reading your uploaded photo…";
+  try {
+    await processCapturedCanvas(canvas, [{ canvas, score: 0 }], false);
+  } catch (_) {
+    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the dates instead.";
+    stopDateScanner();
+  }
+}
+
+function openPhotoLightbox(src) {
+  if (!src) return;
+  els.lightboxImg.src = src;
+  els.photoLightbox.hidden = false;
+}
+
+function closePhotoLightbox() {
+  els.photoLightbox.hidden = true;
+  els.lightboxImg.removeAttribute("src");
+}
+
 async function capturePrintedDate() {
   const btn = $("date-capture");
   if (!dateStream) return;
   btn.disabled = true;
-  els.dateStatus.textContent = "Looking for the date stamp… (first read downloads the OCR engine, ~seconds)";
   try {
-    const video = els.dateVideo;
     els.dateStatus.textContent = "Steady… capturing a few frames…";
-    const frames = await grabBurstFrames(video);
-    const canvas = frames[0].canvas;
+    const frames = await grabBurstFrames(els.dateVideo);
+    await processCapturedCanvas(frames[0].canvas, frames, true);
+  } catch (_) {
+    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the date instead.";
+    if (dateStream) restoreLiveVideo();
+  } finally {
+    btn.disabled = false;
+  }
+}
 
+// Shared by live camera capture and uploaded test images: freeze, target,
+// clean, read, validate, then present detected dates for confirmation.
+async function processCapturedCanvas(canvas, frames, liveInset) {
     // Keep this very photo: it becomes the item's pack photo and stays
     // visible in the confirm sheet, so the stamp can be checked by eye.
     sheetPackPhoto = canvasToPhotoDataURL(canvas);
@@ -1795,7 +1876,7 @@ async function capturePrintedDate() {
       validationWarning += `${validationWarning ? " " : ""}Frames disagreed on USE BY (${prettyDate(result.iso)} vs ${prettyDate(secondIso)}) — please check the packet.`;
     }
     // A "expiry" date before the bought-on date is almost certainly a
-    // manufacturing/packaged date wearing the wrong title (the soya-sauce
+    // manufacturing/packaged date wearing the wrong title (a real
     // failure): demote it to an unlabelled suggestion instead of filing it.
     let suspectUnlabelled = null;
     if (result.iso && result.iso < els.fPurchase.value) {
@@ -1839,7 +1920,7 @@ async function capturePrintedDate() {
         ? `Found ${cand.tokenText} — but which date it is isn't clear. Please confirm in the next screen.`
         : `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — but no USE BY date read yet. Recapture closer to that part, or type it below.`;
       await animationPause(650);
-      restoreLiveVideo();
+      if (liveInset) restoreLiveVideo();
       const parts = [];
       if (result.packagedIso) {
         parts.push(`Detected in your photo: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}.`);
@@ -1853,14 +1934,8 @@ async function capturePrintedDate() {
       els.dateStatus.textContent =
         "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the dates below. Your photo is kept either way.";
       await animationPause(650);
-      restoreLiveVideo();
+      if (liveInset) restoreLiveVideo();
     }
-  } catch (_) {
-    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the date instead.";
-    restoreLiveVideo();
-  } finally {
-    btn.disabled = false;
-  }
 }
 
 /* ---------- theme / settings ---------- */
@@ -1897,6 +1972,23 @@ $("date-scanner-close").addEventListener("click", () => stopDateScanner());
 $("date-capture").addEventListener("click", capturePrintedDate);
 $("date-manual-btn").addEventListener("click", () => stopDateScanner());
 $("torch-btn").addEventListener("click", toggleTorch);
+$("upload-test-btn").addEventListener("click", () => $("upload-test-input").click());
+$("upload-test-input").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  handleUploadedImageFile(file);
+});
+$("date-upload-btn").addEventListener("click", () => $("date-upload-input").click());
+$("date-upload-input").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  handleUploadedImageFile(file);
+});
+els.packPhoto.addEventListener("click", () => openPhotoLightbox(sheetPackPhoto));
+$("lightbox-close").addEventListener("click", closePhotoLightbox);
+els.photoLightbox.addEventListener("click", (e) => {
+  if (e.target === els.photoLightbox || e.target === els.lightboxImg) closePhotoLightbox();
+});
 $("unlabelled-as-expiry").addEventListener("click", () => {
   if (!pendingUnlabelled) return;
   els.fExpiry.value = pendingUnlabelled.iso;
@@ -1963,7 +2055,8 @@ document.querySelectorAll('input[name="theme"]').forEach((r) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!els.dateScanner.hidden) stopDateScanner();
+  if (!els.photoLightbox.hidden) closePhotoLightbox();
+  else if (!els.dateScanner.hidden) stopDateScanner();
   else if (!els.confirmSheet.hidden) closeConfirmSheet();
   else if (!els.settingsSheet.hidden) els.settingsSheet.hidden = true;
   else if (!els.scanner.hidden) stopScanner();
