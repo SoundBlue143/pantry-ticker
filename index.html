@@ -41,7 +41,7 @@
       </section>
 
       <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.6.0</span></p>
+      <span class="build-label">Functionality test · v0.7.0</span></p>
     </main>
   </div>
 
@@ -113,6 +113,14 @@
           <label><input type="radio" name="place" value="Freezer"><span>Freezer</span></label>
         </div>
       </fieldset>
+
+      <div class="unlabelled-row" id="unlabelled-row" hidden>
+        <p class="sheet-note" id="unlabelled-text"></p>
+        <div class="unlabelled-actions">
+          <button type="button" class="ghost-btn" id="unlabelled-as-expiry">Use as Expires on</button>
+          <button type="button" class="ghost-btn" id="unlabelled-as-packaged">Use as Packaged on</button>
+        </div>
+      </div>
 
       <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Show the expiry stamp to the camera</button>
       <p class="sheet-note" id="duplicate-note"></p>
