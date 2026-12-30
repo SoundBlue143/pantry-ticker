@@ -11,6 +11,12 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
+**Build: v0.2.0 — functionality test** (footer-labelled in the app).
+This round: expiry-stamp parsing for real Indian-pack formats — `USE BY`
+labels with the date below, spaced dates (`28 5 2027`), compact dates
+(`285 2027`, `3010 2026`), time lines ignored, PKD/MFG dates never guessed —
+plus stronger OCR (upscale + contrast threshold, two passes).
+
 - **Barcode-first input:** camera scanning via the browser `BarcodeDetector`
   API, falling back to the open-source ZXing library. Typing the number
   always works too.
