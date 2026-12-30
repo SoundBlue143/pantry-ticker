@@ -11,11 +11,14 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.2.0 — functionality test** (footer-labelled in the app).
-This round: expiry-stamp parsing for real Indian-pack formats — `USE BY`
-labels with the date below, spaced dates (`28 5 2027`), compact dates
-(`285 2027`, `3010 2026`), time lines ignored, PKD/MFG dates never guessed —
-plus stronger OCR (upscale + contrast threshold, two passes).
+**Build: v0.3.0 — functionality test** (footer-labelled in the app).
+This round: the capture lens shows its working — the frozen frame is
+targeted around the USE BY date (located by OCR word positions, so the PKD
+date in the next column is never picked), turns grayscale+contrast while
+just that crop is cleaned and re-read, then highlights the exact token that
+was read before storing it. Parsing handles `USE BY` labels, spaced dates
+(`28 5 2027`), compact dates (`285 2027`, `3010 2026`), ignores time lines,
+and never guesses PKD/MFG dates.
 
 - **Barcode-first input:** camera scanning via the browser `BarcodeDetector`
   API, falling back to the open-source ZXing library. Typing the number
