@@ -41,7 +41,7 @@
       </section>
 
       <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.5.1</span></p>
+      <span class="build-label">Functionality test · v0.6.0</span></p>
     </main>
   </div>
 
@@ -135,13 +135,21 @@
     <div class="date-stage" id="date-stage">
       <video id="date-video" class="scanner-video" playsinline muted></video>
       <img id="date-frozen" alt="Frozen captured frame" hidden>
+      <div class="guide-frame" id="guide-frame" aria-hidden="true"></div>
       <div class="scan-target" id="scan-target" hidden><span class="scan-line"></span></div>
       <div class="found-box" id="found-box" hidden></div>
     </div>
-    <p class="scanner-hint">Step 2: show the stamp line (USE BY / PKD dates) — we'll find it for you.</p>
+    <p class="scanner-hint">Step 2: fill the guide with the stamp line (USE BY / PKD dates) — we'll find it for you.</p>
+    <div class="sharp-row" id="sharp-row" hidden>
+      <span>Sharpness</span>
+      <div class="sharp-meter"><div class="sharp-fill" id="sharp-fill"></div></div>
+    </div>
     <p class="scanner-error" id="date-status"></p>
     <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
-    <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates manually</button>
+    <div class="date-actions">
+      <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates manually</button>
+      <button type="button" class="ghost-btn" id="torch-btn" aria-pressed="false" hidden>Torch</button>
+    </div>
   </div>
 
   <!-- Settings -->
@@ -159,6 +167,8 @@
         <p class="sheet-note">The default view stays minimal either way — this only changes colours.</p>
       </fieldset>
 
+      <p class="sheet-note" id="engine-note"></p>
+
       <div class="sheet-actions">
         <button type="button" class="primary-btn" id="settings-close">Done</button>
       </div>
@@ -166,5 +176,12 @@
   </div>
 
   <script src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js").catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>
