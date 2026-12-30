@@ -41,7 +41,7 @@
       </section>
 
       <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.2.0</span></p>
+      <span class="build-label">Functionality test · v0.3.0</span></p>
     </main>
   </div>
 
@@ -128,7 +128,12 @@
       <button type="button" class="text-btn" id="date-scanner-close">Cancel</button>
     </div>
     <p class="scanner-hint" id="date-product-line"></p>
-    <video id="date-video" class="scanner-video" playsinline muted></video>
+    <div class="date-stage" id="date-stage">
+      <video id="date-video" class="scanner-video" playsinline muted></video>
+      <img id="date-frozen" alt="Frozen captured frame" hidden>
+      <div class="scan-target" id="scan-target" hidden><span class="scan-line"></span></div>
+      <div class="found-box" id="found-box" hidden></div>
+    </div>
     <p class="scanner-hint">Step 2: hold the camera close to the EXP / BEST BEFORE stamp, then capture.</p>
     <p class="scanner-error" id="date-status"></p>
     <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
