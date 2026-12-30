@@ -970,7 +970,10 @@ function findDateTarget(words, kind) {
       const acx = (ab.x0 + ab.x1) / 2;
       const overlapY = Math.min(cb.y1, ab.y1) - Math.max(cb.y0, ab.y0);
       if (overlapY > 0.35 * Math.min(ch, ah) && cb.x0 >= ab.x0 - 4) {
-        score = Math.max(0, cb.x0 - ab.x1);
+        // Same-row-right is primary for expiry labels ("USE BY: 28/5/27"),
+        // but for packaged labels the stamped date below the label must
+        // win over another column's date sitting to the right.
+        score = Math.max(0, cb.x0 - ab.x1) + (packagedKind ? 2000 : 0);
       } else {
         const gap = cb.y0 - ab.y1;
         const aw = Math.max(1, ab.x1 - ab.x0);
@@ -1138,7 +1141,125 @@ function cropCanvasToBox(canvas, box) {
 
 // The reading pipeline: locate (pass 1 words) -> target box -> crop just
 // that region -> clean it -> read the crop -> parse. Hooks drive the lens UI.
+const PADDLEOCR_URL = "https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm";
+let paddleOcrPromise = null;
+
+function loadPaddleOcr() {
+  if (!paddleOcrPromise) {
+    paddleOcrPromise = (async () => {
+      const mod = await import(PADDLEOCR_URL);
+      const P = mod.PaddleOCR || mod.default;
+      if (!P || typeof P.create !== "function") throw new Error("PaddleOCR unavailable");
+      return P.create({ lang: "en", ocrVersion: "PP-OCRv5", ortOptions: { backend: "auto" } });
+    })();
+    paddleOcrPromise.catch(() => { paddleOcrPromise = null; });
+  }
+  return paddleOcrPromise;
+}
+
+async function paddleWords(ocr, canvas) {
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas blob failed"))), "image/jpeg", 0.9);
+  });
+  const results = await ocr.predict(blob);
+  const items = (results && results[0] && results[0].items) || [];
+  return items
+    .filter((it) => it && it.text && Array.isArray(it.poly) && it.poly.length)
+    .map((it) => {
+      const xs = it.poly.map((p) => p[0]);
+      const ys = it.poly.map((p) => p[1]);
+      return {
+        text: it.text,
+        confidence: Math.round((it.score || 0) * 100),
+        bbox: {
+          x0: Math.min(...xs), y0: Math.min(...ys),
+          x1: Math.max(...xs), y1: Math.max(...ys),
+        },
+      };
+    });
+}
+
+// Primary engine: PaddleOCR (scene-text detection built for real-world
+// photos: skew, gloss, clutter). Falls back to the tuned Tesseract
+// global pipeline below if the CDN/model load or prediction fails.
 async function processStampCanvas(canvas, hooks) {
+  hooks = hooks || {};
+  let ocr = null;
+  try {
+    if (hooks.onLoading) hooks.onLoading();
+    ocr = await loadPaddleOcr();
+  } catch (_) {
+    ocr = null;
+  }
+
+  if (ocr) {
+    try {
+      const words = await paddleWords(ocr, canvas);
+      let target = findDateTarget(words, "expiry") || findLineBandTarget(words);
+      let packagedTarget = findDateTarget(words, "packaged");
+      const bandBox = target && packagedTarget
+        ? unionBox(target.box, packagedTarget.box)
+        : (target ? target.box : (packagedTarget ? packagedTarget.box : null));
+      const displayTarget = bandBox ? {
+        box: bandBox,
+        tokenBox: target ? target.tokenBox : null,
+        tokenText: target ? target.tokenText : "",
+        labelText: target ? target.labelText : "",
+        title: target ? target.title : "",
+      } : null;
+      if (hooks.onTarget) hooks.onTarget(displayTarget);
+      await animationPause(550);
+
+      const region = target ? target.box
+        : (packagedTarget ? packagedTarget.box
+        : { x0: 0, y0: canvas.height * 0.3, x1: canvas.width, y1: canvas.height * 0.7 });
+      if (hooks.onReading) hooks.onReading();
+      let cropText = "";
+      try {
+        const cropWords = await paddleWords(ocr, cropCanvasToBox(canvas, region));
+        cropText = cropWords.map((w) => w.text).join("\n");
+      } catch (_) { /* token reconstruction below may still work */ }
+
+      let iso = "";
+      if (target) {
+        iso = parsePrintedDate(cropText);
+        if (!iso && target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+      }
+      let packagedIso = "";
+      if (packagedTarget && packagedTarget.tokenText) {
+        packagedIso = parsePackagedDate(`${packagedTarget.labelText} ${packagedTarget.tokenText}`);
+      }
+      if (!packagedIso && packagedTarget && region === packagedTarget.box) {
+        packagedIso = parsePackagedDate(cropText);
+      }
+      if (!packagedIso && !packagedTarget) {
+        packagedIso = parsePackagedDate(cropText);
+      }
+      if (!iso && !target && !packagedTarget) {
+        iso = parsePrintedDate(cropText);
+      }
+
+      if (iso || packagedIso) {
+        return {
+          iso,
+          packagedIso,
+          useByTitle: target ? (target.title || "USE BY") : "",
+          packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : "",
+          text: cropText,
+          target,
+          packagedTarget,
+        };
+      }
+      // Paddle found nothing usable: fall through to Tesseract pipeline.
+    } catch (_) {
+      // Fall through to Tesseract pipeline.
+    }
+  }
+
+  return processWithTesseract(canvas, hooks);
+}
+
+async function processWithTesseract(canvas, hooks) {
   hooks = hooks || {};
   const Tesseract = await loadTesseract();
 
@@ -1285,6 +1406,9 @@ async function capturePrintedDate() {
     // highlight the exact token that was read before storing it.
     showFrozenFrame(canvas);
     const result = await processStampCanvas(canvas, {
+      onLoading: () => {
+        els.dateStatus.textContent = "Loading smart OCR model (first time only — please wait, then it's instant)…";
+      },
       onTarget: (target) => {
         if (target) {
           positionBox(els.scanTarget, target.box, canvas.width, canvas.height);
