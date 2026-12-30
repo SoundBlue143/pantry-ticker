@@ -41,7 +41,7 @@
       </section>
 
       <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.3.0</span></p>
+      <span class="build-label">Functionality test · v0.4.0</span></p>
     </main>
   </div>
 
@@ -96,19 +96,23 @@
       </div>
 
       <div class="field-row">
+        <div class="field">
+          <label for="f-packaged">Packaged on <span class="optional">(optional)</span></label>
+          <input id="f-packaged" type="date">
+        </div>
         <div class="field field-qty">
           <label for="f-qty">Quantity</label>
           <input id="f-qty" type="number" min="1" max="999" step="1" value="1">
         </div>
-        <fieldset class="field field-place">
-          <legend>Keep in</legend>
-          <div class="chips" id="place-chips">
-            <label><input type="radio" name="place" value="Pantry" checked><span>Pantry</span></label>
-            <label><input type="radio" name="place" value="Fridge"><span>Fridge</span></label>
-            <label><input type="radio" name="place" value="Freezer"><span>Freezer</span></label>
-          </div>
-        </fieldset>
       </div>
+      <fieldset class="field field-place">
+        <legend>Keep in</legend>
+        <div class="chips" id="place-chips">
+          <label><input type="radio" name="place" value="Pantry" checked><span>Pantry</span></label>
+          <label><input type="radio" name="place" value="Fridge"><span>Fridge</span></label>
+          <label><input type="radio" name="place" value="Freezer"><span>Freezer</span></label>
+        </div>
+      </fieldset>
 
       <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Show the expiry stamp to the camera</button>
       <p class="sheet-note" id="duplicate-note"></p>
@@ -134,9 +138,10 @@
       <div class="scan-target" id="scan-target" hidden><span class="scan-line"></span></div>
       <div class="found-box" id="found-box" hidden></div>
     </div>
-    <p class="scanner-hint">Step 2: hold the camera close to the EXP / BEST BEFORE stamp, then capture.</p>
+    <p class="scanner-hint">Step 2: show the stamp line (USE BY / PKD dates) — we'll find it for you.</p>
     <p class="scanner-error" id="date-status"></p>
     <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
+    <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates manually</button>
   </div>
 
   <!-- Settings -->
