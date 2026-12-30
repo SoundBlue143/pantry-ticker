@@ -72,6 +72,17 @@
       </div>
       <p class="code-line" id="code-line"></p>
 
+      <div class="photo-compare" id="photo-compare" hidden>
+        <figure id="db-figure">
+          <img id="db-photo" alt="Product photo from the database">
+          <figcaption>From database</figcaption>
+        </figure>
+        <figure id="pack-figure">
+          <img id="pack-photo" alt="Your photo of the pack">
+          <figcaption>Your pack photo</figcaption>
+        </figure>
+      </div>
+
       <div class="field-row">
         <div class="field">
           <label for="f-purchase">Bought on</label>
@@ -98,7 +109,7 @@
         </fieldset>
       </div>
 
-      <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Read expiry date from pack</button>
+      <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Show the expiry stamp to the camera</button>
       <p class="sheet-note" id="duplicate-note"></p>
       <p class="form-error" id="form-error"></p>
 
@@ -115,8 +126,9 @@
       <span>Read the printed date</span>
       <button type="button" class="text-btn" id="date-scanner-close">Cancel</button>
     </div>
+    <p class="scanner-hint" id="date-product-line"></p>
     <video id="date-video" class="scanner-video" playsinline muted></video>
-    <p class="scanner-hint">Hold the camera close to the EXP / BEST BEFORE stamp, then capture.</p>
+    <p class="scanner-hint">Step 2: hold the camera close to the EXP / BEST BEFORE stamp, then capture.</p>
     <p class="scanner-error" id="date-status"></p>
     <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
   </div>
