@@ -206,6 +206,32 @@ function tryDMY(day, month, year) {
   return "";
 }
 
+// Year interpretations for a captured year group. A 4-digit group beyond
+// the plausible window (2000..next 6 years) usually means a 2-digit year
+// fused with the following time digits by OCR, e.g. "28/5/2720:09" is
+// 28/5/27 + 20:09 — so try the full year, then first-two and last-two
+// digits as YY. This killed the "31 May 2720" bug from the real packet.
+function tryDateWithYear(day, month, yearStr) {
+  const variants = [];
+  if (yearStr.length === 2) {
+    variants.push(expandYear(yearStr));
+  } else if (yearStr.length === 4) {
+    variants.push(Number(yearStr), expandYear(yearStr.slice(0, 2)), expandYear(yearStr.slice(2)));
+  } else {
+    variants.push(Number(yearStr));
+  }
+  for (const y of variants) {
+    const iso = tryDMY(day, month, y);
+    if (iso) return iso;
+  }
+  return "";
+}
+
+function plausibleYear(y) {
+  const now = new Date();
+  return y >= 2000 && y <= now.getFullYear() + 6;
+}
+
 function parseDateInSegment(segment, allowCompact) {
   const s = " " + String(segment || "").toUpperCase() + " ";
   let mm;
@@ -216,18 +242,22 @@ function parseDateInSegment(segment, allowCompact) {
     const iso = validISODate(expandYear(mm[3].length === 2 ? mm[3] : mm[3].slice(2)), MONTHS[mm[2]], Number(mm[1]));
     if (iso) return iso;
   }
-  // JAN 2027 -> last day of that month (packs print month-year like this)
+  // JAN 2027 -> last day of that month (packs print month-year like this).
+  // Year must be plausible; a fused "MAY 2720" is reinterpreted as MAY 27.
   mm = s.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{4})/);
   if (mm && MONTHS[mm[1]]) {
-    const iso = lastDayISO(Number(mm[2]), MONTHS[mm[1]]);
-    if (iso) return iso;
+    const candidates = [Number(mm[2]), expandYear(mm[2].slice(0, 2)), expandYear(mm[2].slice(2))];
+    for (const y of candidates) {
+      if (!plausibleYear(y)) continue;
+      const iso = lastDayISO(y, MONTHS[mm[1]]);
+      if (iso) return iso;
+    }
   }
   // DD/MM/YYYY with slashes, dots, dashes OR SPACES between the parts.
   // Indian inkjet stamps often print "28 5 2027", and OCR drops slashes.
   mm = s.match(/\b(\d{1,2})[\s\/\-.]+(\d{1,2})[\s\/\-.]+(\d{2,4})\b/);
   if (mm) {
-    const y = mm[3].length === 2 ? expandYear(mm[3]) : Number(mm[3]);
-    const iso = tryDMY(Number(mm[1]), Number(mm[2]), y);
+    const iso = tryDateWithYear(Number(mm[1]), Number(mm[2]), mm[3]);
     if (iso) return iso;
   }
   if (allowCompact) {
@@ -235,19 +265,24 @@ function parseDateInSegment(segment, allowCompact) {
     // 28052027 (DDMMYYYY), 3010 2026 (DDMM YYYY), 285 2027 (DD M YYYY with
     // the slash lost), 280527 (DDMMYY).
     mm = s.match(/\b(\d{2})[\s\/\-\.]*(\d{2})[\s\/\-\.]*(\d{4})\b/);
-    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    if (mm) { const iso = tryDateWithYear(Number(mm[1]), Number(mm[2]), mm[3]); if (iso) return iso; }
     mm = s.match(/\b(\d{2})[\s\/\-\.]*(\d)[\s\/\-\.]*(\d{4})\b/);
-    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    if (mm) { const iso = tryDateWithYear(Number(mm[1]), Number(mm[2]), mm[3]); if (iso) return iso; }
     mm = s.match(/\b(\d)(\d{2})[\s\/\-\.]*(\d{4})\b/);
-    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    if (mm) { const iso = tryDateWithYear(Number(mm[1]), Number(mm[2]), mm[3]); if (iso) return iso; }
     mm = s.match(/\b(\d{2})(\d{2})(\d{2})\b/);
     if (mm) { const iso = validISODate(expandYear(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
   }
-  // MM/YYYY or MM-YY -> last day of month
+  // MM/YYYY -> last day of month, year plausibility-bounded (the fused
+  // "5/2720" case must never become May 2720 again).
   mm = s.match(/\b(0?[1-9]|1[0-2])[\s\/\-.]+(\d{4})\b/);
   if (mm) {
-    const iso = lastDayISO(Number(mm[2]), Number(mm[1]));
-    if (iso && parseISODate(iso) >= new Date(2000, 0, 1)) return iso;
+    const candidates = [Number(mm[2]), expandYear(mm[2].slice(0, 2)), expandYear(mm[2].slice(2))];
+    for (const y of candidates) {
+      if (!plausibleYear(y)) continue;
+      const iso = lastDayISO(y, Number(mm[1]));
+      if (iso) return iso;
+    }
   }
   return "";
 }
@@ -1423,7 +1458,9 @@ async function capturePrintedDate() {
       },
     });
 
-    if (result.iso) {
+    const isoDate = result.iso ? parseISODate(result.iso) : null;
+    const isoPlausible = Boolean(isoDate && plausibleYear(isoDate.getFullYear()));
+    if (isoPlausible) {
       els.fExpiry.value = result.iso;
       expiryTouched = true;
       if (result.packagedIso) els.fPackaged.value = result.packagedIso;
