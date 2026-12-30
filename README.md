@@ -11,7 +11,11 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.7.0 — functionality test** (footer-labelled in the app).
+**Build: v0.8.0 — functionality test** (footer-labelled in the app).
+Adds image-upload testing (main screen + stamp scanner): upload any pack
+photo and the identical targeted pipeline reads it — nothing is hard-coded
+to any product. Tap your pack photo in the confirm sheet to view it enlarged;
+tap a list thumbnail to reopen its dates.
 Title↔date association is now global and strict: every label occurrence
 (USE BY / EXPIRY / PKD / MFD…) competes for its nearest date token by
 position, each token is claimed by at most one title, and a date with no
