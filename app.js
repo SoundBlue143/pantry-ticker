@@ -28,6 +28,7 @@ const els = {
   fName: $("f-name"),
   fPurchase: $("f-purchase"),
   fExpiry: $("f-expiry"),
+  fPackaged: $("f-packaged"),
   fQty: $("f-qty"),
   settingsSheet: $("settings-sheet"),
   dateScanner: $("date-scanner"),
@@ -361,6 +362,7 @@ function renderItem(item) {
   if (item.qty > 1) bits.push(`${item.qty} ×`);
   if (item.place) bits.push(item.place);
   bits.push(item.expiryDate ? `expires ${prettyDate(item.expiryDate)}` : "no expiry set");
+  if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
   if (item.brand) bits.push(item.brand);
   meta.textContent = bits.join(" · ");
 
@@ -489,6 +491,7 @@ function openConfirmSheet(product, existingItem) {
   els.fName.value = product.name || "";
   els.fPurchase.value = existingItem ? (existingItem.purchaseDate || todayISO()) : todayISO();
   els.fExpiry.value = existingItem ? (existingItem.expiryDate || "") : "";
+  els.fPackaged.value = existingItem ? (existingItem.packagedDate || "") : "";
 
   if (!existingItem) {
     // Automatic expiry, best honest source first: GS1 barcode payload,
@@ -553,6 +556,7 @@ function saveFromSheet() {
 
   const purchaseDate = els.fPurchase.value || todayISO();
   const expiryDate = els.fExpiry.value || "";
+  const packagedDate = els.fPackaged.value || "";
   const qty = Math.max(1, parseInt(els.fQty.value, 10) || 1);
   const place = getPlace();
 
@@ -562,6 +566,7 @@ function saveFromSheet() {
       item.name = name;
       item.purchaseDate = purchaseDate;
       item.expiryDate = expiryDate;
+      item.packagedDate = packagedDate;
       item.qty = qty;
       item.place = place;
       if (sheetPackPhoto) item.packPhoto = sheetPackPhoto;
@@ -581,6 +586,7 @@ function saveFromSheet() {
       existing.place = place;
       if (!existing.image && pending.image) existing.image = pending.image;
       if (sheetPackPhoto) existing.packPhoto = sheetPackPhoto;
+      if (packagedDate) existing.packagedDate = packagedDate;
       if (!existing.brand && pending.brand) existing.brand = pending.brand;
       setStatus(`Added — now ${existing.qty} in total.`);
     } else {
@@ -593,6 +599,7 @@ function saveFromSheet() {
         packPhoto: sheetPackPhoto || "",
         purchaseDate,
         expiryDate,
+        packagedDate,
         qty,
         place,
       });
@@ -900,19 +907,39 @@ function unionBox(a, b) {
 // Find the USE BY (or EXP/BEST) label and the date token that belongs to it
 // by position: same row to its right, or the row directly below it.
 // This spatial targeting is what stops the PKD date being picked instead.
-function findDateTarget(words) {
+function targetTitle(labelText, kind) {
+  const a = String(labelText || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (a.startsWith("USE")) return "USE BY";
+  if (a.startsWith("BEST")) return "BEST BEFORE";
+  if (a.startsWith("EXP")) return "EXPIRY";
+  if (a.startsWith("PKD")) return "PKD";
+  if (a.startsWith("MFG") || a.startsWith("MFD")) return "MFG";
+  if (a.startsWith("MANUFACTURED")) return "MANUFACTURED";
+  if (a.startsWith("PACKED")) return "PACKED";
+  return kind === "packaged" ? "PACKAGED" : "EXPIRY";
+}
+
+function findDateTarget(words, kind) {
   if (!words || !words.length) return null;
   const boxes = words.map((w) => ({
     word: w, alpha: wordAlpha(w), norm: normalizeOcrToken(w.text), box: w.bbox,
   }));
 
+  const packagedKind = kind === "packaged";
+  const isAnchorAlpha = (a) => packagedKind
+    ? (a === "PKD" || a === "MFG" || a === "MFD" || a.startsWith("PACKED") || a.startsWith("MANUFACTURED"))
+    : (a.startsWith("USE") || a === "EXP" || a === "EXPIRY" || a === "BEST" || a === "BBE");
+
   let anchor = null;
   for (let i = 0; i < boxes.length; i++) {
     const a = boxes[i].alpha;
-    if (a === "USE" || a === "USEBY" || a === "EXP" || a === "EXPIRY" || a === "BEST") {
+    if (isAnchorAlpha(a)) {
       let box = boxes[i].box;
       const labelWords = [boxes[i].word.text];
-      if ((a === "USE" || a === "BEST") && i + 1 < boxes.length &&
+      const joinNext = packagedKind
+        ? (a.startsWith("PACKED") || a.startsWith("MANUFACTURED"))
+        : (a.startsWith("USE") || a === "BEST");
+      if (joinNext && i + 1 < boxes.length &&
           sameRow(boxes[i].word, boxes[i + 1].word, 0.8)) {
         box = unionBox(box, boxes[i + 1].box);
         labelWords.push(boxes[i + 1].word.text);
@@ -932,7 +959,7 @@ function findDateTarget(words) {
   let best = null;
   boxes.forEach((cand, i) => {
     if (!isDateLikeToken(cand.word) || isTimeToken(cand.word)) return;
-    if (precededByPackLabel(i)) return;
+    if (!packagedKind && precededByPackLabel(i)) return;
     const cb = cand.box;
     const ch = Math.max(1, cb.y1 - cb.y0);
     const ccx = (cb.x0 + cb.x1) / 2;
@@ -947,7 +974,7 @@ function findDateTarget(words) {
       } else {
         const gap = cb.y0 - ab.y1;
         const aw = Math.max(1, ab.x1 - ab.x0);
-        if (gap >= -4 && gap <= 3.2 * ah + 24 && ccx >= ab.x0 - 1.2 * aw && ccx <= ab.x1 + 1.8 * aw) {
+        if (gap >= -4 && gap <= 4.5 * ah + 30 && ccx >= ab.x0 - 2.0 * aw && ccx <= ab.x1 + 2.4 * aw) {
           score = 1000 + gap + Math.abs(ccx - acx) * 0.15;
         }
       }
@@ -992,7 +1019,107 @@ function findDateTarget(words) {
     tokenBox,
     tokenText: tokenWords.join(" "),
     labelText: anchor ? anchor.labelText : "",
+    title: targetTitle(anchor ? anchor.labelText : "", kind),
   };
+}
+
+// Global fallback: cluster OCR words into text lines (tolerating slant),
+// keep only lines relevant to dates (labelled or date-bearing), and pair a
+// label with its date — same line, or the line directly below it.
+// Decorative lines ("Music Time", packet art text) have no dates/labels
+// and are filtered out by construction.
+function findLineBandTarget(words) {
+  if (!words || !words.length) return null;
+  const sorted = [...words].sort((a, b) => (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0));
+  const lines = [];
+  for (const w of sorted) {
+    const cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    const h = Math.max(1, w.bbox.y1 - w.bbox.y0);
+    let line = lines[lines.length - 1];
+    if (!line || Math.abs(cy - line.cy) > 0.75 * Math.max(h, line.h)) {
+      line = { words: [], cy, h, box: { ...w.bbox } };
+      lines.push(line);
+    }
+    line.words.push(w);
+    line.box = unionBox(line.box, w.bbox);
+    line.cy = line.words.reduce((s, v) => s + (v.bbox.y0 + v.bbox.y1) / 2, 0) / line.words.length;
+    line.h = Math.max(1, line.box.y1 - line.box.y0);
+  }
+  lines.forEach((l) => l.words.sort((a, b) => a.bbox.x0 - b.bbox.x0));
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    let labelBox = null;
+    let labelText = "";
+    for (let wi = 0; wi < line.words.length; wi++) {
+      const a = wordAlpha(line.words[wi]);
+      if (a.startsWith("USE") || a === "EXP" || a === "EXPIRY" || a === "BEST") {
+        labelBox = line.words[wi].bbox;
+        labelText = line.words[wi].text;
+        if ((a.startsWith("USE") || a === "BEST") && wi + 1 < line.words.length &&
+            sameRow(line.words[wi], line.words[wi + 1], 0.9)) {
+          labelBox = unionBox(labelBox, line.words[wi + 1].bbox);
+          labelText += " " + line.words[wi + 1].text;
+        }
+        break;
+      }
+    }
+    if (!labelBox) continue;
+
+    let cand = line.words.find((w) =>
+      w.bbox.x0 >= labelBox.x0 - 4 && isDateLikeToken(w) && !isTimeToken(w));
+    let candLine = line;
+    if (!cand && li + 1 < lines.length) {
+      const next = lines[li + 1];
+      const gap = next.box.y0 - line.box.y1;
+      if (gap >= -4 && gap <= 3 * Math.max(1, line.box.y1 - line.box.y0) + 30) {
+        const acx = (labelBox.x0 + labelBox.x1) / 2;
+        cand = next.words
+          .filter((w) => isDateLikeToken(w) && !isTimeToken(w))
+          .sort((a, b) =>
+            Math.abs(((a.bbox.x0 + a.bbox.x1) / 2) - acx) -
+            Math.abs(((b.bbox.x0 + b.bbox.x1) / 2) - acx))[0];
+        if (cand) candLine = next;
+      }
+    }
+    if (!cand) continue;
+
+    const idx = candLine.words.indexOf(cand);
+    const isFrag = (w) => {
+      const s = normalizeOcrToken(w.text);
+      return /^[\d\/\-.]+$/.test(s) || Boolean(MONTHS[s]) || /^\d{1,2}$/.test(s);
+    };
+    let lo = idx;
+    let hi = idx;
+    while (lo > 0 && isFrag(candLine.words[lo - 1]) && !isTimeToken(candLine.words[lo - 1])) lo--;
+    while (hi < candLine.words.length - 1 && isFrag(candLine.words[hi + 1]) && !isTimeToken(candLine.words[hi + 1])) hi++;
+    let tokenBox = candLine.words[lo].bbox;
+    const tokenWords = [];
+    for (let k = lo; k <= hi; k++) {
+      tokenBox = unionBox(tokenBox, candLine.words[k].bbox);
+      tokenWords.push(candLine.words[k].text);
+    }
+    return {
+      box: unionBox(labelBox, tokenBox),
+      tokenBox,
+      tokenText: tokenWords.join(" "),
+      labelText,
+      title: targetTitle(labelText, "expiry"),
+    };
+  }
+  return null;
+}
+
+function parsePackagedDate(text) {
+  if (!text) return "";
+  const raw = String(text).toUpperCase();
+  const ctxRe = /(PKD|MFG|MFD|PACKED|MANUFACTURED)(?![A-Z])[^0-9]{0,18}([0-9][0-9A-Z\-\/\.\s]{2,32})/g;
+  let m;
+  while ((m = ctxRe.exec(raw)) !== null) {
+    const iso = parseDateInSegment(m[2], true);
+    if (iso) return iso;
+  }
+  return "";
 }
 
 function cropCanvasToBox(canvas, box) {
@@ -1013,22 +1140,58 @@ function cropCanvasToBox(canvas, box) {
 // that region -> clean it -> read the crop -> parse. Hooks drive the lens UI.
 async function processStampCanvas(canvas, hooks) {
   hooks = hooks || {};
-  await loadTesseract();
-  let words = [];
-  let fullText = "";
-  try {
-    const Tesseract = await loadTesseract();
-    const { data } = await Tesseract.recognize(canvas, "eng");
-    words = data.words || [];
-    fullText = data.text || "";
-  } catch (_) { /* fall through to the centre-band crop */ }
+  const Tesseract = await loadTesseract();
 
-  const target = findDateTarget(words);
-  if (hooks.onTarget) hooks.onTarget(target);
+  // Global scan first: OCR the WHOLE frame twice (original + cleaned).
+  // Word positions from both passes feed the generic label/date filters,
+  // so no packet layout is assumed in advance.
+  const wordSets = [];
+  const texts = [];
+  for (const variant of [canvas, preprocessForOcr(canvas)]) {
+    try {
+      const { data } = await Tesseract.recognize(variant, "eng");
+      if (data.words && data.words.length) {
+        const sx = canvas.width / variant.width;
+        const sy = canvas.height / variant.height;
+        wordSets.push(data.words.map((w) => ({
+          ...w,
+          bbox: { x0: w.bbox.x0 * sx, y0: w.bbox.y0 * sy, x1: w.bbox.x1 * sx, y1: w.bbox.y1 * sy },
+        })));
+      }
+      if (data.text) texts.push(data.text);
+    } catch (_) { /* try the next variant */ }
+  }
+
+  let target = null;
+  let packagedTarget = null;
+  for (const ws of wordSets) {
+    if (!target) target = findDateTarget(ws, "expiry");
+    if (!packagedTarget) packagedTarget = findDateTarget(ws, "packaged");
+    if (target && packagedTarget) break;
+  }
+  if (!target) {
+    for (const ws of wordSets) {
+      target = findLineBandTarget(ws);
+      if (target) break;
+    }
+  }
+
+  const bandBox = target && packagedTarget
+    ? unionBox(target.box, packagedTarget.box)
+    : (target ? target.box : (packagedTarget ? packagedTarget.box : null));
+  const displayTarget = bandBox ? {
+    box: bandBox,
+    tokenBox: target ? target.tokenBox : null,
+    tokenText: target ? target.tokenText : "",
+    labelText: target ? target.labelText : "",
+    title: target ? target.title : "",
+  } : null;
+  if (hooks.onTarget) hooks.onTarget(displayTarget);
   await animationPause(550);
 
   const region = target ? target.box
-    : { x0: 0, y0: canvas.height * 0.3, x1: canvas.width, y1: canvas.height * 0.7 };
+    : (packagedTarget ? packagedTarget.box
+    : { x0: 0, y0: canvas.height * 0.3, x1: canvas.width, y1: canvas.height * 0.7 });
   const cleaned = preprocessForOcr(cropCanvasToBox(canvas, region));
   if (hooks.onReading) hooks.onReading();
 
@@ -1039,12 +1202,38 @@ async function processStampCanvas(canvas, hooks) {
     regionText = data.text || "";
   } catch (_) { /* token reconstruction below may still work */ }
 
-  let iso = parsePrintedDate(regionText);
-  if (!iso && target && target.tokenText) {
-    iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+  let iso = "";
+  if (target) {
+    // Crop was tight around the located label+date: trust its reading,
+    // then fall back to the globally located tokens.
+    iso = parsePrintedDate(regionText);
+    if (!iso && target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
   }
-  if (!iso && !target) iso = parsePrintedDate(regionText);
-  return { iso, text: regionText || fullText, target };
+  let packagedIso = "";
+  if (packagedTarget && packagedTarget.tokenText) {
+    packagedIso = parsePackagedDate(`${packagedTarget.labelText} ${packagedTarget.tokenText}`);
+  }
+  if (!packagedIso && packagedTarget && region === packagedTarget.box) {
+    packagedIso = parsePackagedDate(regionText);
+  }
+  if (!iso && !target && !packagedTarget) {
+    // No located label anywhere: generic parse of the cleaned centre crop.
+    iso = parsePrintedDate(regionText);
+  }
+  if (!packagedIso && !packagedTarget) {
+    // Labelled PKD/MFG date in the globally scanned text (user confirms
+    // every detected date against the pack photo before saving).
+    packagedIso = parsePackagedDate(texts.join("\n")) || parsePackagedDate(regionText);
+  }
+  return {
+    iso,
+    packagedIso,
+    useByTitle: target ? (target.title || "USE BY") : "",
+    packagedTitle: packagedTarget ? (packagedTarget.title || "PKD") : "",
+    text: regionText || texts.join("\n"),
+    target,
+    packagedTarget,
+  };
 }
 
 function positionBox(el, box, canvasWidth, canvasHeight) {
@@ -1113,6 +1302,7 @@ async function capturePrintedDate() {
     if (result.iso) {
       els.fExpiry.value = result.iso;
       expiryTouched = true;
+      if (result.packagedIso) els.fPackaged.value = result.packagedIso;
       if (result.target) {
         positionBox(els.foundBox, result.target.tokenBox || result.target.box, canvas.width, canvas.height);
         els.foundBox.hidden = false;
@@ -1122,11 +1312,24 @@ async function capturePrintedDate() {
         : "Date found — saving…";
       await animationPause(700);
       stopDateScanner();
-      els.lookupNote.textContent = "Date read from your pack photo — check it matches the stamp.";
-      setStatus("Expiry read from the pack.");
+      const detected = [`${result.useByTitle || "USE BY"} — ${prettyDate(result.iso)}`];
+      if (result.packagedIso) {
+        detected.push(`${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}`);
+      }
+      els.lookupNote.textContent =
+        `Detected in your photo: ${detected.join(" · ")}. Please check against the packet before saving.`;
+      setStatus("Dates detected from your pack photo.");
+    } else if (result.packagedIso) {
+      els.fPackaged.value = result.packagedIso;
+      els.dateStatus.textContent =
+        `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — but no USE BY date read yet. Recapture closer to that part, or type it below.`;
+      await animationPause(650);
+      restoreLiveVideo();
+      els.lookupNote.textContent =
+        `Detected in your photo: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}. USE BY not read yet — show that stamp or type it.`;
     } else {
       els.dateStatus.textContent =
-        "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the date. Your photo is kept either way.";
+        "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the dates below. Your photo is kept either way.";
       await animationPause(650);
       restoreLiveVideo();
     }
@@ -1170,6 +1373,7 @@ $("scanner-close").addEventListener("click", () => stopScanner());
 $("scan-date-btn").addEventListener("click", startDateScanner);
 $("date-scanner-close").addEventListener("click", () => stopDateScanner());
 $("date-capture").addEventListener("click", capturePrintedDate);
+$("date-manual-btn").addEventListener("click", () => stopDateScanner());
 
 $("manual-form").addEventListener("submit", (e) => {
   e.preventDefault();
