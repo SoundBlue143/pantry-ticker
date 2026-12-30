@@ -167,6 +167,18 @@ body {
 
 .form-error { min-height: 1.2em; margin: 0 0 10px; font-size: 13.5px; color: var(--warn-ink); }
 
+.photo-compare { display: flex; gap: 12px; margin: 0 0 16px; }
+.photo-compare[hidden] { display: none; }
+.photo-compare figure { flex: 1; min-width: 0; margin: 0; }
+.photo-compare figure:only-child { max-width: 190px; margin: 0 auto; }
+.photo-compare img {
+  width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--accent-soft);
+}
+.photo-compare figcaption { margin-top: 5px; font-size: 12px; color: var(--muted); text-align: center; }
+/* The pack photo is evidence: show the whole captured frame, never crop it. */
+#pack-photo { object-fit: contain; }
+
 .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 18px; margin-top: 4px; }
 .primary-btn {
   padding: 11px 22px; border: 0; border-radius: 11px; cursor: pointer;
