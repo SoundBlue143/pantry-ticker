@@ -34,6 +34,10 @@ const els = {
   dateVideo: $("date-video"),
   dateStatus: $("date-status"),
   dateProductLine: $("date-product-line"),
+  dateStage: $("date-stage"),
+  dateFrozen: $("date-frozen"),
+  scanTarget: $("scan-target"),
+  foundBox: $("found-box"),
   photoCompare: $("photo-compare"),
   dbFigure: $("db-figure"),
   dbPhoto: $("db-photo"),
@@ -50,6 +54,11 @@ let scanReader = null;
 let scanRaf = null;
 let scanHandled = false;
 let dateStream = null;
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function animationPause(ms) {
+  return new Promise((resolve) => setTimeout(resolve, REDUCED_MOTION ? 60 : ms));
+}
+
 let sheetDbImage = "";    // database photo shown in confirm sheet
 let sheetPackPhoto = "";  // user's captured pack photo (data URL) for this sheet
 
@@ -763,6 +772,7 @@ function stopDateScanner(keepOverlay) {
     dateStream = null;
   }
   if (els.dateVideo) els.dateVideo.srcObject = null;
+  restoreLiveVideo();
   if (!keepOverlay) {
     els.dateScanner.hidden = true;
     updatePhotoCompare(); // reveal any just-captured pack photo in the sheet
@@ -844,11 +854,230 @@ async function ocrTextFromCanvas(canvas) {
   return parts.join("\n");
 }
 
+function normalizeOcrToken(token) {
+  let s = String(token || "").toUpperCase();
+  // Common inkjet-OCR confusions, only inside tokens that contain a digit.
+  if (/\d/.test(s)) {
+    s = s.replace(/O/g, "0").replace(/Q/g, "0").replace(/I/g, "1")
+         .replace(/L/g, "1").replace(/S/g, "5").replace(/B/g, "8");
+  }
+  return s;
+}
+
+function wordAlpha(word) {
+  return String(word.text || "").toUpperCase().replace(/[^A-Z]/g, "");
+}
+
+function isTimeToken(word) {
+  return /^\d{1,2}:\d{2}(:\d{2})?$/.test(normalizeOcrToken(word.text));
+}
+
+function isDateLikeToken(word) {
+  const s0 = String(word.text || "").toUpperCase().replace(/^[^0-9A-Z]+|[^0-9A-Z]+$/g, "");
+  const s = normalizeOcrToken(s0);
+  if (!s || isTimeToken(word)) return false;
+  if (MONTHS[s]) return true;
+  if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(s)) return true;
+  if (/^\d{1,2}[\/\-.]\d{4}$/.test(s)) return true;
+  if (/^\d{6,8}$/.test(s)) return true;
+  return false;
+}
+
+function sameRow(a, b, tol) {
+  const ac = (a.bbox.y0 + a.bbox.y1) / 2;
+  const bc = (b.bbox.y0 + b.bbox.y1) / 2;
+  const h = Math.max(1, a.bbox.y1 - a.bbox.y0, b.bbox.y1 - b.bbox.y0);
+  return Math.abs(ac - bc) <= (tol || 0.6) * h;
+}
+
+function unionBox(a, b) {
+  return {
+    x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0),
+    x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1),
+  };
+}
+
+// Find the USE BY (or EXP/BEST) label and the date token that belongs to it
+// by position: same row to its right, or the row directly below it.
+// This spatial targeting is what stops the PKD date being picked instead.
+function findDateTarget(words) {
+  if (!words || !words.length) return null;
+  const boxes = words.map((w) => ({
+    word: w, alpha: wordAlpha(w), norm: normalizeOcrToken(w.text), box: w.bbox,
+  }));
+
+  let anchor = null;
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i].alpha;
+    if (a === "USE" || a === "USEBY" || a === "EXP" || a === "EXPIRY" || a === "BEST") {
+      let box = boxes[i].box;
+      const labelWords = [boxes[i].word.text];
+      if ((a === "USE" || a === "BEST") && i + 1 < boxes.length &&
+          sameRow(boxes[i].word, boxes[i + 1].word, 0.8)) {
+        box = unionBox(box, boxes[i + 1].box);
+        labelWords.push(boxes[i + 1].word.text);
+      }
+      anchor = { box, labelText: labelWords.join(" ") };
+      break;
+    }
+  }
+
+  const precededByPackLabel = (i) => {
+    const prev = boxes[i - 1];
+    if (!prev) return false;
+    return (prev.alpha === "PKD" || prev.alpha === "MFG" || prev.alpha === "MFD") &&
+           sameRow(prev.word, boxes[i].word, 0.8);
+  };
+
+  let best = null;
+  boxes.forEach((cand, i) => {
+    if (!isDateLikeToken(cand.word) || isTimeToken(cand.word)) return;
+    if (precededByPackLabel(i)) return;
+    const cb = cand.box;
+    const ch = Math.max(1, cb.y1 - cb.y0);
+    const ccx = (cb.x0 + cb.x1) / 2;
+    let score = null;
+    if (anchor) {
+      const ab = anchor.box;
+      const ah = Math.max(1, ab.y1 - ab.y0);
+      const acx = (ab.x0 + ab.x1) / 2;
+      const overlapY = Math.min(cb.y1, ab.y1) - Math.max(cb.y0, ab.y0);
+      if (overlapY > 0.35 * Math.min(ch, ah) && cb.x0 >= ab.x0 - 4) {
+        score = Math.max(0, cb.x0 - ab.x1);
+      } else {
+        const gap = cb.y0 - ab.y1;
+        const aw = Math.max(1, ab.x1 - ab.x0);
+        if (gap >= -4 && gap <= 3.2 * ah + 24 && ccx >= ab.x0 - 1.2 * aw && ccx <= ab.x1 + 1.8 * aw) {
+          score = 1000 + gap + Math.abs(ccx - acx) * 0.15;
+        }
+      }
+    } else {
+      score = 2000 - (cand.word.confidence || 0);
+    }
+    if (score === null) return;
+    if (!best || score < best.score) best = { score, index: i };
+  });
+
+  if (!best) {
+    // Split dates read as separate numeric tokens: "28" "5" "2027"
+    for (let i = 0; i + 2 < boxes.length && !best; i++) {
+      const trio = [boxes[i], boxes[i + 1], boxes[i + 2]];
+      const shapesOk = trio.every((b) => /^\d{1,4}$/.test(b.norm.replace(/[^0-9]/g, "")) && b.norm === b.norm.replace(/[^0-9]/g, ""));
+      if (shapesOk && sameRow(trio[0].word, trio[1].word, 0.7) && sameRow(trio[1].word, trio[2].word, 0.7) &&
+          parseDateInSegment(trio.map((b) => b.norm).join(" "), true)) {
+        best = { score: 3000, index: i + 1 };
+      }
+    }
+  }
+  if (!best) return null;
+
+  // Expand over adjacent date-fragment words on the same row.
+  const isFragment = (b) =>
+    /^[\d\/\-.]+$/.test(b.norm) || Boolean(MONTHS[b.norm]) || /^\d{1,2}$/.test(b.norm);
+  let lo = best.index;
+  let hi = best.index;
+  while (lo > 0 && sameRow(boxes[lo].word, boxes[lo - 1].word, 0.7) &&
+         isFragment(boxes[lo - 1]) && !isTimeToken(boxes[lo - 1].word)) lo--;
+  while (hi < boxes.length - 1 && sameRow(boxes[hi].word, boxes[hi + 1].word, 0.7) &&
+         isFragment(boxes[hi + 1]) && !isTimeToken(boxes[hi + 1].word)) hi++;
+  let tokenBox = boxes[lo].box;
+  const tokenWords = [];
+  for (let i = lo; i <= hi; i++) {
+    tokenBox = unionBox(tokenBox, boxes[i].box);
+    tokenWords.push(boxes[i].word.text);
+  }
+
+  return {
+    box: anchor ? unionBox(anchor.box, tokenBox) : tokenBox,
+    tokenBox,
+    tokenText: tokenWords.join(" "),
+    labelText: anchor ? anchor.labelText : "",
+  };
+}
+
+function cropCanvasToBox(canvas, box) {
+  const padX = (box.x1 - box.x0) * 0.35 + 14;
+  const padY = (box.y1 - box.y0) * 0.9 + 12;
+  const x0 = Math.max(0, Math.floor(box.x0 - padX));
+  const y0 = Math.max(0, Math.floor(box.y0 - padY));
+  const x1 = Math.min(canvas.width, Math.ceil(box.x1 + padX));
+  const y1 = Math.min(canvas.height, Math.ceil(box.y1 + padY));
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, x1 - x0);
+  out.height = Math.max(1, y1 - y0);
+  out.getContext("2d").drawImage(canvas, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out;
+}
+
+// The reading pipeline: locate (pass 1 words) -> target box -> crop just
+// that region -> clean it -> read the crop -> parse. Hooks drive the lens UI.
+async function processStampCanvas(canvas, hooks) {
+  hooks = hooks || {};
+  await loadTesseract();
+  let words = [];
+  let fullText = "";
+  try {
+    const Tesseract = await loadTesseract();
+    const { data } = await Tesseract.recognize(canvas, "eng");
+    words = data.words || [];
+    fullText = data.text || "";
+  } catch (_) { /* fall through to the centre-band crop */ }
+
+  const target = findDateTarget(words);
+  if (hooks.onTarget) hooks.onTarget(target);
+  await animationPause(550);
+
+  const region = target ? target.box
+    : { x0: 0, y0: canvas.height * 0.3, x1: canvas.width, y1: canvas.height * 0.7 };
+  const cleaned = preprocessForOcr(cropCanvasToBox(canvas, region));
+  if (hooks.onReading) hooks.onReading();
+
+  let regionText = "";
+  try {
+    const Tesseract = await loadTesseract();
+    const { data } = await Tesseract.recognize(cleaned, "eng");
+    regionText = data.text || "";
+  } catch (_) { /* token reconstruction below may still work */ }
+
+  let iso = parsePrintedDate(regionText);
+  if (!iso && target && target.tokenText) {
+    iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+  }
+  if (!iso && !target) iso = parsePrintedDate(regionText);
+  return { iso, text: regionText || fullText, target };
+}
+
+function positionBox(el, box, canvasWidth, canvasHeight) {
+  el.style.left = `${(box.x0 / canvasWidth) * 100}%`;
+  el.style.top = `${(box.y0 / canvasHeight) * 100}%`;
+  el.style.width = `${((box.x1 - box.x0) / canvasWidth) * 100}%`;
+  el.style.height = `${((box.y1 - box.y0) / canvasHeight) * 100}%`;
+}
+
+function showFrozenFrame(canvas) {
+  els.dateFrozen.src = canvasToPhotoDataURL(canvas);
+  els.dateStage.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
+  els.dateFrozen.hidden = false;
+  els.dateFrozen.classList.remove("reading");
+  els.scanTarget.hidden = true;
+  els.foundBox.hidden = true;
+  els.dateVideo.hidden = true;
+}
+
+function restoreLiveVideo() {
+  els.dateFrozen.hidden = true;
+  els.dateFrozen.classList.remove("reading");
+  els.scanTarget.hidden = true;
+  els.foundBox.hidden = true;
+  els.dateStage.style.aspectRatio = "";
+  els.dateVideo.hidden = false;
+}
+
 async function capturePrintedDate() {
   const btn = $("date-capture");
   if (!dateStream) return;
   btn.disabled = true;
-  els.dateStatus.textContent = "Reading the date… (first read downloads the OCR engine, ~seconds)";
+  els.dateStatus.textContent = "Looking for the date stamp… (first read downloads the OCR engine, ~seconds)";
   try {
     const video = els.dateVideo;
     const canvas = document.createElement("canvas");
@@ -862,19 +1091,48 @@ async function capturePrintedDate() {
     sheetPackPhoto = canvasToPhotoDataURL(canvas);
     updatePhotoCompare();
 
-    const iso = parsePrintedDate(await ocrTextFromCanvas(canvas));
-    if (iso) {
-      els.fExpiry.value = iso;
+    // Freeze the frame in the lens, target the stamp, go grayscale+
+    // contrast while the targeted crop is cleaned and read, then
+    // highlight the exact token that was read before storing it.
+    showFrozenFrame(canvas);
+    const result = await processStampCanvas(canvas, {
+      onTarget: (target) => {
+        if (target) {
+          positionBox(els.scanTarget, target.box, canvas.width, canvas.height);
+          els.scanTarget.hidden = false;
+        }
+        els.dateStatus.textContent = target
+          ? "Date located — cleaning it up to read…"
+          : "No clear stamp located — trying the middle of the pack…";
+      },
+      onReading: () => {
+        els.dateFrozen.classList.add("reading");
+      },
+    });
+
+    if (result.iso) {
+      els.fExpiry.value = result.iso;
       expiryTouched = true;
+      if (result.target) {
+        positionBox(els.foundBox, result.target.tokenBox || result.target.box, canvas.width, canvas.height);
+        els.foundBox.hidden = false;
+      }
+      els.dateStatus.textContent = result.target && result.target.tokenText
+        ? `Found "${result.target.tokenText}" — saving…`
+        : "Date found — saving…";
+      await animationPause(700);
       stopDateScanner();
       els.lookupNote.textContent = "Date read from your pack photo — check it matches the stamp.";
       setStatus("Expiry read from the pack.");
     } else {
       els.dateStatus.textContent =
-        "Couldn't read a date there. Get closer, add light, recapture — or type the date. Your photo is kept either way.";
+        "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the date. Your photo is kept either way.";
+      await animationPause(650);
+      restoreLiveVideo();
     }
   } catch (_) {
     els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the date instead.";
+    restoreLiveVideo();
   } finally {
     btn.disabled = false;
   }
