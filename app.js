@@ -188,44 +188,79 @@ function expandYear(yy) {
 
 const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
 
+function tryDMY(day, month, year) {
+  const iso = validISODate(year, month, day);
+  if (iso) return iso;
+  // Fallback only when day-first is impossible (e.g. US-style 05/28/2027)
+  if (day <= 12 && month > 12) return validISODate(year, day, month);
+  return "";
+}
+
+function parseDateInSegment(segment, allowCompact) {
+  const s = " " + String(segment || "").toUpperCase() + " ";
+  let mm;
+
+  // 12 JAN 27 / 12-JAN-2027
+  mm = s.match(/(\d{1,2})[\s\-\.](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{2,4})/);
+  if (mm && MONTHS[mm[2]]) {
+    const iso = validISODate(expandYear(mm[3].length === 2 ? mm[3] : mm[3].slice(2)), MONTHS[mm[2]], Number(mm[1]));
+    if (iso) return iso;
+  }
+  // JAN 2027 -> last day of that month (packs print month-year like this)
+  mm = s.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{4})/);
+  if (mm && MONTHS[mm[1]]) {
+    const iso = lastDayISO(Number(mm[2]), MONTHS[mm[1]]);
+    if (iso) return iso;
+  }
+  // DD/MM/YYYY with slashes, dots, dashes OR SPACES between the parts.
+  // Indian inkjet stamps often print "28 5 2027", and OCR drops slashes.
+  mm = s.match(/\b(\d{1,2})[\s\/\-.]+(\d{1,2})[\s\/\-.]+(\d{2,4})\b/);
+  if (mm) {
+    const y = mm[3].length === 2 ? expandYear(mm[3]) : Number(mm[3]);
+    const iso = tryDMY(Number(mm[1]), Number(mm[2]), y);
+    if (iso) return iso;
+  }
+  if (allowCompact) {
+    // Compact/grouped stamps, only trusted next to a USE BY / EXP label:
+    // 28052027 (DDMMYYYY), 3010 2026 (DDMM YYYY), 285 2027 (DD M YYYY with
+    // the slash lost), 280527 (DDMMYY).
+    mm = s.match(/\b(\d{2})[\s\/\-\.]*(\d{2})[\s\/\-\.]*(\d{4})\b/);
+    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    mm = s.match(/\b(\d{2})[\s\/\-\.]*(\d)[\s\/\-\.]*(\d{4})\b/);
+    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    mm = s.match(/\b(\d)(\d{2})[\s\/\-\.]*(\d{4})\b/);
+    if (mm) { const iso = validISODate(Number(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+    mm = s.match(/\b(\d{2})(\d{2})(\d{2})\b/);
+    if (mm) { const iso = validISODate(expandYear(mm[3]), Number(mm[2]), Number(mm[1])); if (iso) return iso; }
+  }
+  // MM/YYYY or MM-YY -> last day of month
+  mm = s.match(/\b(0?[1-9]|1[0-2])[\s\/\-.]+(\d{4})\b/);
+  if (mm) {
+    const iso = lastDayISO(Number(mm[2]), Number(mm[1]));
+    if (iso && parseISODate(iso) >= new Date(2000, 0, 1)) return iso;
+  }
+  return "";
+}
+
 function parsePrintedDate(text) {
   if (!text) return "";
   const raw = String(text).toUpperCase();
-  // Prefer dates near EXP / BEST BEFORE / USE BY keywords.
+  // Labelled dates first: USE BY (common on Indian packs), BEST BEFORE,
+  // EXP... The date is often printed on the line BELOW the label.
   const contexts = [];
-  const ctxRe = /(EXP|BEST BEFORE|USE BY|BB|EXPIRY)[^0-9A-Z]{0,6}([0-9A-Z\-\/\.\s]{4,24})/g;
+  const ctxRe = /(USE\s*BY|USEBY|BEST\s*BEFORE|BEST\s*BY|EXPIRY|EXP|BBE|BB)(?![A-Z])[^0-9]{0,18}([0-9][0-9A-Z\-\/\.\s]{2,32})/g;
   let m;
   while ((m = ctxRe.exec(raw)) !== null) contexts.push(m[2]);
-  const candidates = [...contexts, raw];
-
-  for (const segment of candidates) {
-    // 12 JAN 27 / 12-JAN-2027
-    let mm = segment.match(/(\d{1,2})[\s\-\.](JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{2,4})/);
-    if (mm && MONTHS[mm[2]]) {
-      const iso = validISODate(expandYear(mm[3].length === 2 ? mm[3] : mm[3].slice(2)), MONTHS[mm[2]], Number(mm[1]));
-      if (iso) return iso;
-    }
-    // JAN 2027 -> last day of that month (packs print month-year like this)
-    mm = segment.match(/(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[\s\-\.\/]*(\d{4})/);
-    if (mm && MONTHS[mm[1]]) {
-      const iso = lastDayISO(Number(mm[2]), MONTHS[mm[1]]);
-      if (iso) return iso;
-    }
-    // DD/MM/YYYY or DD/MM/YY (Indian pack format first)
-    mm = segment.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})\b/);
-    if (mm) {
-      const iso = validISODate(mm[3].length === 2 ? expandYear(mm[3]) : Number(mm[3]), Number(mm[2]), Number(mm[1]));
-      if (iso) return iso;
-    }
-    // MM/YYYY or MM-YY -> last day of month
-    mm = segment.match(/\b(0?[1-9]|1[0-2])[\/\-.](\d{2,4})\b/);
-    if (mm) {
-      const y = mm[2].length === 2 ? expandYear(mm[2]) : Number(mm[2]);
-      const iso = lastDayISO(y, Number(mm[1]));
-      if (iso && parseISODate(iso) >= new Date(2000, 0, 1)) return iso;
-    }
+  for (const segment of contexts) {
+    const iso = parseDateInSegment(segment, true);
+    if (iso) return iso;
   }
-  return "";
+  // A labelled date existed but is unreadable: return nothing rather than
+  // guessing a PKD (packaged) / MFG date elsewhere on the stamp.
+  if (contexts.length) return "";
+  // No label at all: ignore PKD/MFG/batch lines, then generic patterns.
+  const cleaned = raw.replace(/(PKD|MFG|MFD|PACKED|MANUFACTURED|BATCH)[^\n]*/g, " ");
+  return parseDateInSegment(cleaned, false);
 }
 
 function parseGS1(raw) {
@@ -745,10 +780,68 @@ function canvasToPhotoDataURL(canvas) {
   return out.toDataURL("image/jpeg", 0.72);
 }
 
+function preprocessForOcr(canvas) {
+  // Inkjet stamps are small and low-contrast: upscale, greyscale, then
+  // binarise with an Otsu threshold so the digits go solid black on white.
+  const scale = canvas.width < 1200 ? 2 : 1;
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, canvas.width * scale);
+  out.height = Math.max(1, canvas.height * scale);
+  const ctx = out.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, out.width, out.height);
+  try {
+    const img = ctx.getImageData(0, 0, out.width, out.height);
+    const d = img.data;
+    const gray = new Uint8ClampedArray(d.length / 4);
+    const hist = new Array(256).fill(0);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      gray[j] = g;
+      hist[g]++;
+    }
+    const total = gray.length;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sumB = 0, wB = 0, maxVar = 0, threshold = 170;
+    for (let i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (!wB) continue;
+      const wF = total - wB;
+      if (!wF) break;
+      sumB += i * hist[i];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) { maxVar = between; threshold = i; }
+    }
+    let darkCount = 0;
+    for (let j = 0; j < gray.length; j++) if (gray[j] < threshold) darkCount++;
+    const invert = darkCount / total > 0.6; // dark pack, light text: flip
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+      let v = gray[j] < threshold ? 0 : 255;
+      if (invert) v = 255 - v;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  } catch (_) {
+    // Preprocessing is best-effort; the original canvas is still OCR'd.
+  }
+  return out;
+}
+
 async function ocrTextFromCanvas(canvas) {
   const Tesseract = await loadTesseract();
-  const { data } = await Tesseract.recognize(canvas, "eng");
-  return data && data.text ? data.text : "";
+  const parts = [];
+  // Pass 1: original capture. Pass 2: upscaled + contrast-cleaned copy,
+  // which rescues faint/small inkjet stamps the first pass misses.
+  for (const variant of [canvas, preprocessForOcr(canvas)]) {
+    try {
+      const { data } = await Tesseract.recognize(variant, "eng");
+      if (data && data.text) parts.push(data.text);
+    } catch (_) { /* try the next variant */ }
+  }
+  return parts.join("\n");
 }
 
 async function capturePrintedDate() {
@@ -759,9 +852,9 @@ async function capturePrintedDate() {
   try {
     const video = els.dateVideo;
     const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1280 / (video.videoWidth || 1280));
-    canvas.width = Math.max(1, Math.round((video.videoWidth || 1280) * scale));
-    canvas.height = Math.max(1, Math.round((video.videoHeight || 960) * scale));
+    const scale = Math.min(1, 1600 / (video.videoWidth || 1600));
+    canvas.width = Math.max(1, Math.round((video.videoWidth || 1600) * scale));
+    canvas.height = Math.max(1, Math.round((video.videoHeight || 1200) * scale));
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
 
     // Keep this very photo: it becomes the item's pack photo and stays
