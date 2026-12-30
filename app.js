@@ -29,6 +29,8 @@ const els = {
   fPurchase: $("f-purchase"),
   fExpiry: $("f-expiry"),
   fPackaged: $("f-packaged"),
+  unlabelledRow: $("unlabelled-row"),
+  unlabelledText: $("unlabelled-text"),
   fQty: $("f-qty"),
   settingsSheet: $("settings-sheet"),
   dateScanner: $("date-scanner"),
@@ -69,6 +71,7 @@ function animationPause(ms) {
 
 let sheetDbImage = "";    // database photo shown in confirm sheet
 let sheetPackPhoto = "";  // user's captured pack photo (data URL) for this sheet
+let pendingUnlabelled = null; // date found without a readable title
 
 /* ---------- storage ---------- */
 
@@ -520,6 +523,19 @@ function updatePhotoCompare() {
   if (hasPack && els.packPhoto.getAttribute("src") !== sheetPackPhoto) els.packPhoto.src = sheetPackPhoto;
 }
 
+function hideUnlabelledSuggestion() {
+  pendingUnlabelled = null;
+  els.unlabelledRow.hidden = true;
+}
+
+function showUnlabelledSuggestion(cand) {
+  pendingUnlabelled = cand;
+  const near = cand.context ? ` near “${cand.context}”` : "";
+  els.unlabelledText.textContent =
+    `Found ${cand.tokenText} (${prettyDate(cand.iso)})${near} with no clear label. Which date is it?`;
+  els.unlabelledRow.hidden = false;
+}
+
 function openConfirmSheet(product, existingItem) {
   pending = product;
   editingId = existingItem ? existingItem.id : null;
@@ -529,6 +545,7 @@ function openConfirmSheet(product, existingItem) {
   els.formError.textContent = "";
   els.lookupNote.textContent = "";
   els.duplicateNote.textContent = "";
+  hideUnlabelledSuggestion();
 
   els.fName.value = product.name || "";
   els.fPurchase.value = existingItem ? (existingItem.purchaseDate || todayISO()) : todayISO();
@@ -1074,57 +1091,94 @@ function targetTitle(labelText, kind) {
   return kind === "packaged" ? "PACKAGED" : "EXPIRY";
 }
 
-function findDateTarget(words, kind) {
+function boxesOverlap(a, b) {
+  return Boolean(a && b && !(a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0));
+}
+
+// Global label<->date assignment: EVERY label occurrence competes for its
+// nearest date token (same row right, or row below within its column), and
+// the best-scoring pair wins. A lone "USE" (e.g. "shake well before use")
+// is not an expiry label. With no anchor there is NO assignment — a date
+// with no readable title is never silently filed under Expires on.
+function findDateTarget(words, kind, excludeBoxes) {
   if (!words || !words.length) return null;
   const boxes = words.map((w) => ({
     word: w, alpha: wordAlpha(w), norm: normalizeOcrToken(w.text), box: w.bbox,
   }));
+  const excluded = excludeBoxes || [];
 
   const packagedKind = kind === "packaged";
   const isAnchorAlpha = (a) => packagedKind
-    ? (a === "PKD" || a === "MFG" || a === "MFD" || a.startsWith("PACKED") || a.startsWith("MANUFACTURED"))
-    : (a.startsWith("USE") || a === "EXP" || a === "EXPIRY" || a === "BEST" || a === "BBE");
+    ? (a.startsWith("PKD") || a.startsWith("MFG") || a.startsWith("MFD") || a.startsWith("PACKED") || a.startsWith("MANUFACTURED"))
+    : (a.startsWith("USE") || a.startsWith("EXP") || a.startsWith("BEST") || a === "BBE");
 
-  let anchor = null;
-  for (let i = 0; i < boxes.length; i++) {
-    const a = boxes[i].alpha;
-    if (isAnchorAlpha(a)) {
-      let box = boxes[i].box;
-      const labelWords = [boxes[i].word.text];
-      const joinNext = packagedKind
-        ? (a.startsWith("PACKED") || a.startsWith("MANUFACTURED"))
-        : (a.startsWith("USE") || a === "BEST");
-      if (joinNext && i + 1 < boxes.length &&
-          sameRow(boxes[i].word, boxes[i + 1].word, 0.8)) {
-        box = unionBox(box, boxes[i + 1].box);
-        labelWords.push(boxes[i + 1].word.text);
-      }
-      anchor = { box, labelText: labelWords.join(" ") };
-      break;
-    }
-  }
-
-  const precededByPackLabel = (i) => {
-    const prev = boxes[i - 1];
-    if (!prev) return false;
-    return (prev.alpha === "PKD" || prev.alpha === "MFG" || prev.alpha === "MFD") &&
-           sameRow(prev.word, boxes[i].word, 0.8);
+  const rightNeighbor = (i) => {
+    let bestN = null;
+    boxes.forEach((b, j) => {
+      if (j === i) return;
+      if (!sameRow(boxes[i].word, b.word, 0.8)) return;
+      if (b.box.x0 < boxes[i].box.x1 - 4) return;
+      if (!bestN || b.box.x0 < bestN.box.x0) bestN = b;
+    });
+    return bestN;
   };
 
+  const anchors = [];
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i].alpha;
+    if (!isAnchorAlpha(a)) continue;
+    const next = rightNeighbor(i);
+    const nextAlpha = next ? next.alpha : "";
+    // "USE" only counts when BY follows it (spatially, not by array order:
+    // PaddleOCR returns detections out of reading order).
+    if (!packagedKind && a.startsWith("USE") && a !== "USEBY" && !a.startsWith("USEBY") && a !== "USEY") {
+      if (nextAlpha !== "BY" && nextAlpha !== "BYDATE") continue;
+    }
+    if (!packagedKind && a.startsWith("BEST") && a !== "BESTBEFORE") {
+      if (nextAlpha !== "BEFORE" && nextAlpha !== "BY") continue;
+    }
+    let box = boxes[i].box;
+    const labelWords = [boxes[i].word.text];
+    const joinNext = next && (
+      (packagedKind && (a.startsWith("PACKED") || a.startsWith("MANUFACTURED") ||
+        ((a.startsWith("PKD") || a.startsWith("MFG") || a.startsWith("MFD")) &&
+         (nextAlpha === "DATE" || nextAlpha === "ON")))) ||
+      (!packagedKind && ((a.startsWith("USE") && (nextAlpha === "BY" || nextAlpha === "BYDATE")) ||
+        (a.startsWith("BEST") && (nextAlpha === "BEFORE" || nextAlpha === "BY")) ||
+        (a.startsWith("EXP") && nextAlpha === "DATE")))
+    );
+    if (joinNext) {
+      box = unionBox(box, next.box);
+      labelWords.push(next.word.text);
+    }
+    anchors.push({ box, labelText: labelWords.join(" ") });
+  }
+  if (!anchors.length) return null;
+
+  const precededByPackLabel = (candBox) => boxes.some((b) => {
+    const isPack = b.alpha.startsWith("PKD") || b.alpha.startsWith("MFG") ||
+      b.alpha.startsWith("MFD") || b.alpha.startsWith("PACKED") || b.alpha.startsWith("MANUFACTURED");
+    if (!isPack) return false;
+    const overlapY = Math.min(candBox.y1, b.box.y1) - Math.max(candBox.y0, b.box.y0);
+    const h = Math.max(1, candBox.y1 - candBox.y0);
+    return overlapY > 0.3 * h && b.box.x1 <= candBox.x0 + 6 && (candBox.x0 - b.box.x1) < 3 * h;
+  });
+
   let best = null;
-  boxes.forEach((cand, i) => {
-    if (!isDateLikeToken(cand.word) || isTimeToken(cand.word)) return;
-    if (!packagedKind && precededByPackLabel(i)) return;
-    const cb = cand.box;
-    const ch = Math.max(1, cb.y1 - cb.y0);
-    const ccx = (cb.x0 + cb.x1) / 2;
-    let score = null;
-    if (anchor) {
+  for (const anchor of anchors) {
+    boxes.forEach((cand, i) => {
+      if (!isDateLikeToken(cand.word) || isTimeToken(cand.word)) return;
+      if (excluded.some((b) => boxesOverlap(cand.box, b))) return;
+      if (!packagedKind && precededByPackLabel(cand.box)) return;
+      const cb = cand.box;
+      const ch = Math.max(1, cb.y1 - cb.y0);
+      const ccx = (cb.x0 + cb.x1) / 2;
       const ab = anchor.box;
       const ah = Math.max(1, ab.y1 - ab.y0);
       const acx = (ab.x0 + ab.x1) / 2;
       const overlapY = Math.min(cb.y1, ab.y1) - Math.max(cb.y0, ab.y0);
-      if (overlapY > 0.35 * Math.min(ch, ah) && cb.x0 >= ab.x0 - 4) {
+      let score = null;
+      if (overlapY > 0.2 * Math.min(ch, ah) && cb.x0 >= ab.x0 - 4) {
         // Same-row-right is primary for expiry labels ("USE BY: 28/5/27"),
         // but for packaged labels the stamped date below the label must
         // win over another column's date sitting to the right.
@@ -1136,21 +1190,35 @@ function findDateTarget(words, kind) {
           score = 1000 + gap + Math.abs(ccx - acx) * 0.15;
         }
       }
-    } else {
-      score = 2000 - (cand.word.confidence || 0);
-    }
-    if (score === null) return;
-    if (!best || score < best.score) best = { score, index: i };
-  });
+      if (score === null) return;
+      if (!best || score < best.score) best = { score, index: i, anchor };
+    });
+  }
 
   if (!best) {
-    // Split dates read as separate numeric tokens: "28" "5" "2027"
+    // Split dates read as separate numeric tokens: "28" "5" "2027" — but
+    // only accepted when the trio sits in an anchor's row/column.
     for (let i = 0; i + 2 < boxes.length && !best; i++) {
       const trio = [boxes[i], boxes[i + 1], boxes[i + 2]];
       const shapesOk = trio.every((b) => /^\d{1,4}$/.test(b.norm.replace(/[^0-9]/g, "")) && b.norm === b.norm.replace(/[^0-9]/g, ""));
-      if (shapesOk && sameRow(trio[0].word, trio[1].word, 0.7) && sameRow(trio[1].word, trio[2].word, 0.7) &&
-          parseDateInSegment(trio.map((b) => b.norm).join(" "), true)) {
-        best = { score: 3000, index: i + 1 };
+      if (!(shapesOk && sameRow(trio[0].word, trio[1].word, 0.7) && sameRow(trio[1].word, trio[2].word, 0.7) &&
+          parseDateInSegment(trio.map((b) => b.norm).join(" "), true))) continue;
+      const trioBox = trio.reduce((acc, b) => unionBox(acc, b.box), { ...trio[0].box });
+      if (excluded.some((b) => boxesOverlap(trioBox, b))) continue;
+      if (!packagedKind && precededByPackLabel(trioBox)) continue;
+      for (const anchor of anchors) {
+        const ab = anchor.box;
+        const ah = Math.max(1, ab.y1 - ab.y0);
+        const overlapY = Math.min(trioBox.y1, ab.y1) - Math.max(trioBox.y0, ab.y0);
+        const gap = trioBox.y0 - ab.y1;
+        const aw = Math.max(1, ab.x1 - ab.x0);
+        const ccx = (trioBox.x0 + trioBox.x1) / 2;
+        const near = (overlapY > 0.2 * Math.min(trioBox.y1 - trioBox.y0, ah) && trioBox.x0 >= ab.x0 - 4) ||
+          (gap >= -4 && gap <= 4.5 * ah + 30 && ccx >= ab.x0 - 2.0 * aw && ccx <= ab.x1 + 2.4 * aw);
+        if (near) {
+          best = { score: 3000, index: i + 1, anchor };
+          break;
+        }
       }
     }
   }
@@ -1175,12 +1243,13 @@ function findDateTarget(words, kind) {
   }
 
   return {
-    box: anchor ? unionBox(anchor.box, tokenBox) : tokenBox,
+    box: unionBox(best.anchor.box, tokenBox),
     tokenBox,
     tokenText: tokenWords.join(" "),
     tokenScore,
-    labelText: anchor ? anchor.labelText : "",
-    title: targetTitle(anchor ? anchor.labelText : "", kind),
+    score: best.score,
+    labelText: best.anchor.labelText,
+    title: targetTitle(best.anchor.labelText, kind),
   };
 }
 
@@ -1189,6 +1258,61 @@ function findDateTarget(words, kind) {
 // label with its date — same line, or the line directly below it.
 // Decorative lines ("Music Time", packet art text) have no dates/labels
 // and are filtered out by construction.
+// Resolve expiry vs packaged claims on the same words: if both titles
+// picked the same token, the closer label (lower score) keeps it and the
+// other title re-searches with that token excluded. One date, one title.
+function targetsFromWords(words) {
+  let target = findDateTarget(words, "expiry");
+  let packagedTarget = findDateTarget(words, "packaged");
+  if (target && packagedTarget && boxesOverlap(target.tokenBox, packagedTarget.tokenBox)) {
+    if ((target.score || 0) <= (packagedTarget.score || 0)) {
+      packagedTarget = findDateTarget(words, "packaged", [target.tokenBox]);
+    } else {
+      target = findDateTarget(words, "expiry", [packagedTarget.tokenBox]);
+    }
+  }
+  return { target, packagedTarget };
+}
+
+// Dates with no readable title nearby: surfaced to the user as
+// "where does this belong?" instead of being silently filed anywhere.
+function findUnlabelledDates(words, assignedBoxes) {
+  const assigned = assignedBoxes || [];
+  const cands = [];
+  (words || []).forEach((w) => {
+    if (!isDateLikeToken(w) || isTimeToken(w)) return;
+    if (assigned.some((b) => boxesOverlap(w.bbox, b))) return;
+    const iso = parseDateInSegment(normalizeOcrToken(w.text), true);
+    if (!iso) return;
+    const cx = (w.bbox.x0 + w.bbox.x1) / 2;
+    const cy = (w.bbox.y0 + w.bbox.y1) / 2;
+    const h = Math.max(1, w.bbox.y1 - w.bbox.y0);
+    const near = (words || [])
+      .filter((o) => o !== w &&
+        Math.abs(((o.bbox.y0 + o.bbox.y1) / 2) - cy) <= 2.2 * h &&
+        Math.abs(((o.bbox.x0 + o.bbox.x1) / 2) - cx) <= 4 * h)
+      .sort((a, b) => (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0))
+      .slice(0, 6)
+      .map((o) => o.text)
+      .join(" ");
+    cands.push({ iso, tokenText: w.text, box: w.bbox, context: near, confidence: w.confidence || 0 });
+  });
+  cands.sort((a, b) => b.confidence - a.confidence);
+  return cands[0] || null;
+}
+
+function parseLabelledExpiryOnly(text) {
+  if (!text) return "";
+  const raw = String(text).toUpperCase();
+  const ctxRe = /(USE\s*BY|USEBY|BEST\s*BEFORE|BEST\s*BY|EXPIRY|EXP|BBE|BB)(?![A-Z])[^0-9]{0,18}([0-9][0-9A-Z\-\/\.\s]{2,32})/g;
+  let m;
+  while ((m = ctxRe.exec(raw)) !== null) {
+    const iso = parseDateInSegment(m[2], true);
+    if (iso) return iso;
+  }
+  return "";
+}
+
 function findLineBandTarget(words) {
   if (!words || !words.length) return null;
   const sorted = [...words].sort((a, b) => (a.bbox.y0 - b.bbox.y0) || (a.bbox.x0 - b.bbox.x0));
@@ -1383,8 +1507,13 @@ async function processStampCanvas(canvas, hooks) {
   if (ocr) {
     try {
       const words = await paddleWords(ocr, canvas);
-      let target = findDateTarget(words, "expiry") || findLineBandTarget(words);
-      let packagedTarget = findDateTarget(words, "packaged");
+      let { target, packagedTarget } = targetsFromWords(words);
+      if (!target) {
+        target = findLineBandTarget(words);
+        if (target && packagedTarget && boxesOverlap(target.tokenBox, packagedTarget.tokenBox)) {
+          packagedTarget = findDateTarget(words, "packaged", [target.tokenBox]);
+        }
+      }
       const bandBox = target && packagedTarget
         ? unionBox(target.box, packagedTarget.box)
         : (target ? target.box : (packagedTarget ? packagedTarget.box : null));
@@ -1410,8 +1539,10 @@ async function processStampCanvas(canvas, hooks) {
 
       let iso = "";
       if (target) {
-        iso = parsePrintedDate(cropText);
-        if (!iso && target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+        // Spatially-associated token first: text order in a crop can put a
+        // neighbouring column's date before this label's own date.
+        if (target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+        if (!iso) iso = parsePrintedDate(cropText);
       }
       let packagedIso = "";
       if (packagedTarget && packagedTarget.tokenText) {
@@ -1424,8 +1555,13 @@ async function processStampCanvas(canvas, hooks) {
         packagedIso = parsePackagedDate(cropText);
       }
       if (!iso && !target && !packagedTarget) {
-        iso = parsePrintedDate(cropText);
+        // No spatial label association: only a visibly labelled date in
+        // the crop text may claim the expiry field — never a bare date.
+        iso = parseLabelledExpiryOnly(cropText);
       }
+      const unlabelled = !iso
+        ? findUnlabelledDates(words, [target ? target.tokenBox : null, packagedTarget ? packagedTarget.tokenBox : null].filter(Boolean))
+        : null;
 
       if (iso || packagedIso) {
         return {
@@ -1436,6 +1572,7 @@ async function processStampCanvas(canvas, hooks) {
           text: cropText,
           target,
           packagedTarget,
+          unlabelled,
         };
       }
       // Paddle found nothing usable: fall through to Tesseract pipeline.
@@ -1474,14 +1611,25 @@ async function processWithTesseract(canvas, hooks) {
   let target = null;
   let packagedTarget = null;
   for (const ws of wordSets) {
-    if (!target) target = findDateTarget(ws, "expiry");
-    if (!packagedTarget) packagedTarget = findDateTarget(ws, "packaged");
+    const pair = targetsFromWords(ws);
+    if (!target && pair.target) target = pair.target;
+    if (!packagedTarget && pair.packagedTarget) packagedTarget = pair.packagedTarget;
     if (target && packagedTarget) break;
   }
   if (!target) {
     for (const ws of wordSets) {
-      target = findLineBandTarget(ws);
-      if (target) break;
+      const lb = findLineBandTarget(ws);
+      if (lb) {
+        target = lb;
+        if (packagedTarget && boxesOverlap(target.tokenBox, packagedTarget.tokenBox)) {
+          packagedTarget = null;
+          for (const ws2 of wordSets) {
+            const alt = findDateTarget(ws2, "packaged", [target.tokenBox]);
+            if (alt) { packagedTarget = alt; break; }
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -1513,10 +1661,10 @@ async function processWithTesseract(canvas, hooks) {
 
   let iso = "";
   if (target) {
-    // Crop was tight around the located label+date: trust its reading,
-    // then fall back to the globally located tokens.
-    iso = parsePrintedDate(regionText);
-    if (!iso && target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+    // Spatially-associated token first — crop text order can sequence a
+    // neighbouring column's date before this label's own date.
+    if (target.tokenText) iso = parsePrintedDate(`${target.labelText} ${target.tokenText}`);
+    if (!iso) iso = parsePrintedDate(regionText);
   }
   let packagedIso = "";
   if (packagedTarget && packagedTarget.tokenText) {
@@ -1526,13 +1674,21 @@ async function processWithTesseract(canvas, hooks) {
     packagedIso = parsePackagedDate(regionText);
   }
   if (!iso && !target && !packagedTarget) {
-    // No located label anywhere: generic parse of the cleaned centre crop.
-    iso = parsePrintedDate(regionText);
+    // No located label anywhere: only a visibly labelled date in the
+    // cleaned crop may claim expiry — never a bare date token.
+    iso = parseLabelledExpiryOnly(regionText);
   }
   if (!packagedIso && !packagedTarget) {
     // Labelled PKD/MFG date in the globally scanned text (user confirms
     // every detected date against the pack photo before saving).
     packagedIso = parsePackagedDate(texts.join("\n")) || parsePackagedDate(regionText);
+  }
+  let unlabelled = null;
+  if (!iso) {
+    for (const ws of wordSets) {
+      unlabelled = findUnlabelledDates(ws, [target ? target.tokenBox : null, packagedTarget ? packagedTarget.tokenBox : null].filter(Boolean));
+      if (unlabelled) break;
+    }
   }
   return {
     iso,
@@ -1542,6 +1698,7 @@ async function processWithTesseract(canvas, hooks) {
     text: regionText || texts.join("\n"),
     target,
     packagedTarget,
+    unlabelled,
   };
 }
 
@@ -1637,6 +1794,19 @@ async function capturePrintedDate() {
     if (result.iso && secondIso && secondIso !== result.iso) {
       validationWarning += `${validationWarning ? " " : ""}Frames disagreed on USE BY (${prettyDate(result.iso)} vs ${prettyDate(secondIso)}) — please check the packet.`;
     }
+    // A "expiry" date before the bought-on date is almost certainly a
+    // manufacturing/packaged date wearing the wrong title (the soya-sauce
+    // failure): demote it to an unlabelled suggestion instead of filing it.
+    let suspectUnlabelled = null;
+    if (result.iso && result.iso < els.fPurchase.value) {
+      suspectUnlabelled = {
+        iso: result.iso,
+        tokenText: result.target ? result.target.tokenText : result.iso,
+        context: result.target ? result.target.labelText : "",
+      };
+      validationWarning += `${validationWarning ? " " : ""}That date is before the bought-on date, so it is probably the packaged/manufacturing date — not auto-filled as expiry.`;
+      result.iso = "";
+    }
 
     const isoDate = result.iso ? parseISODate(result.iso) : null;
     const isoPlausible = Boolean(isoDate && plausibleYear(isoDate.getFullYear()));
@@ -1661,14 +1831,24 @@ async function capturePrintedDate() {
         `Detected in your photo: ${detected.join(" · ")}. Please check against the packet before saving.` +
         (validationWarning ? ` ${validationWarning}` : "");
       setStatus("Dates detected from your pack photo.");
-    } else if (result.packagedIso) {
-      els.fPackaged.value = result.packagedIso;
-      els.dateStatus.textContent =
-        `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — but no USE BY date read yet. Recapture closer to that part, or type it below.`;
+    } else if (result.packagedIso || suspectUnlabelled || result.unlabelled) {
+      if (result.packagedIso) els.fPackaged.value = result.packagedIso;
+      const cand = suspectUnlabelled || result.unlabelled;
+      if (cand) showUnlabelledSuggestion(cand);
+      els.dateStatus.textContent = cand
+        ? `Found ${cand.tokenText} — but which date it is isn't clear. Please confirm in the next screen.`
+        : `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — but no USE BY date read yet. Recapture closer to that part, or type it below.`;
       await animationPause(650);
       restoreLiveVideo();
+      const parts = [];
+      if (result.packagedIso) {
+        parts.push(`Detected in your photo: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}.`);
+      }
+      if (cand) {
+        parts.push(`Found ${cand.tokenText} (${prettyDate(cand.iso)}) with no clear label — use the buttons above to say which date it is.`);
+      }
       els.lookupNote.textContent =
-        `Detected in your photo: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}. USE BY not read yet — show that stamp or type it.`;
+        parts.join(" ") + (validationWarning ? ` ${validationWarning}` : "");
     } else {
       els.dateStatus.textContent =
         "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the dates below. Your photo is kept either way.";
@@ -1717,6 +1897,19 @@ $("date-scanner-close").addEventListener("click", () => stopDateScanner());
 $("date-capture").addEventListener("click", capturePrintedDate);
 $("date-manual-btn").addEventListener("click", () => stopDateScanner());
 $("torch-btn").addEventListener("click", toggleTorch);
+$("unlabelled-as-expiry").addEventListener("click", () => {
+  if (!pendingUnlabelled) return;
+  els.fExpiry.value = pendingUnlabelled.iso;
+  expiryTouched = true;
+  els.lookupNote.textContent = "Set as Expires on from your photo — please check against the packet before saving.";
+  hideUnlabelledSuggestion();
+});
+$("unlabelled-as-packaged").addEventListener("click", () => {
+  if (!pendingUnlabelled) return;
+  els.fPackaged.value = pendingUnlabelled.iso;
+  els.lookupNote.textContent = "Set as Packaged on from your photo — please check against the packet before saving.";
+  hideUnlabelledSuggestion();
+});
 
 $("manual-form").addEventListener("submit", (e) => {
   e.preventDefault();
