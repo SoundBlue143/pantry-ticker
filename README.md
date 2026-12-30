@@ -11,16 +11,18 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.6.0 — functionality test** (footer-labelled in the app).
-Borrowed cross-industry (see workspace MEMORY Principle U1): factory/native
-capture guidance (guide frame, live sharpness meter, torch where supported),
-burst capture with sharpest-frame selection and second-frame consensus when
-confidence is low, pharma-style validation (packaged must precede expiry —
-equality is rejected, never stored), and proper engine caching: PaddleOCR
-preloads when a scanner opens, and a Service Worker Cache-First-caches only
-the heavy CDN engine assets (app shell always network-fresh), with persistent
-storage requested. v0.5.1's parser hardening (plausible years, fused
-date+time reinterpretation — the "31 May 2720" fix) is retained.
+**Build: v0.7.0 — functionality test** (footer-labelled in the app).
+Title↔date association is now global and strict: every label occurrence
+(USE BY / EXPIRY / PKD / MFD…) competes for its nearest date token by
+position, each token is claimed by at most one title, and a date with no
+readable label is **never** auto-filed — it is offered as an unlabelled
+suggestion ("which date is it?") with nearby-word context. A detected
+"expiry" before the bought-on date is demoted the same way (it is almost
+certainly the manufacturing date). Retained from v0.6: factory/native
+capture guidance (guide frame, sharpness meter, torch), burst capture with
+sharpest-frame + second-frame consensus, pharma-style validation
+(packaged must precede expiry), PaddleOCR preload + Service Worker
+Cache-First engine caching, and v0.5.1 parser hardening.
 Primary OCR is now PaddleOCR (PP-OCRv5 via ONNX Runtime Web, lazy-loaded
 from CDN on first capture) — a scene-text detector built for real photos
 (skew, gloss, clutter) — with the tuned Tesseract global pipeline kept as
