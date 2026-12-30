@@ -11,9 +11,11 @@ Success = food and money saved, *not* time spent in the app.
 
 Plain HTML/CSS/JS — no build step.
 
-**Build: v0.4.0 — functionality test** (footer-labelled in the app).
-This round: a global extraction pipeline replaces packet-specific aiming.
-The whole frame is OCR'd twice (original + cleaned); relevant label/date
+**Build: v0.5.0 — functionality test** (footer-labelled in the app).
+Primary OCR is now PaddleOCR (PP-OCRv5 via ONNX Runtime Web, lazy-loaded
+from CDN on first capture) — a scene-text detector built for real photos
+(skew, gloss, clutter) — with the tuned Tesseract global pipeline kept as
+fallback. The whole frame is OCR'd; relevant label/date
 lines are filtered from decoration ("Music Time", packet art) generically;
 the stamp line band is auto-cropped, cleaned (grayscale+contrast), and
 re-read. Detected fields are presented for confirmation — title + date
