@@ -384,6 +384,44 @@ function render() {
 
 const TILE_SHAPES = ["jar", "bottle", "can", "box", "bag", "carton", "tub", "tube"];
 
+/* Trim near-white margins from a packshot so the product stands larger
+   inside its white silhouette. Crops a rectangle only (no background
+   removal): white label areas inside the product are untouched. Any
+   failure (CORS/network) leaves the original photo as-is. */
+function trimWhiteBorders(img) {
+  try {
+    const MAX = 640;
+    const scale = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const isPaper = (i) => {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      return r > 240 && g > 240 && b > 240 && (Math.max(r, g, b) - Math.min(r, g, b)) < 18;
+    };
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!isPaper((y * w + x) * 4)) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < 0) return null;
+    const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    if (bw >= w * 0.97 && bh >= h * 0.97) return null;
+    const out = document.createElement("canvas");
+    out.width = bw; out.height = bh;
+    out.getContext("2d").drawImage(c, minX, minY, bw, bh, 0, 0, bw, bh);
+    return out.toDataURL("image/jpeg", 0.88);
+  } catch (_) {
+    return null;
+  }
+}
+
 /* Procedural tile silhouettes: each product gets its own shape variation
    from a deterministic seed (barcode, else name+brand), so a product's
    card looks the same every visit but no two cards are identical.
@@ -494,6 +532,19 @@ function renderItem(item) {
       fb.setAttribute("aria-hidden", "true");
       thumb.replaceWith(fb);
     });
+    // White-packshot tiles (jar/packet): trim near-white borders so the
+    // product itself fills its place (the white card shows through the
+    // same white). Interior whites are never touched — this only crops
+    // the rectangle of paper-white margins on the photo edges.
+    if (item.packagingShape === "jar" || item.packagingShape === "bag") {
+      thumb.crossOrigin = "anonymous";
+      thumb.addEventListener("load", () => {
+        if (thumb.dataset.trimmed) return;
+        thumb.dataset.trimmed = "1";
+        const trimmed = trimWhiteBorders(thumb);
+        if (trimmed) thumb.src = trimmed;
+      }, { once: false });
+    }
     thumb.src = candidates[0];
     // Tap anywhere on the card opens the detail view (handler on the li).
   } else {
@@ -514,9 +565,16 @@ function renderItem(item) {
   const bits = [];
   if (item.qty > 1) bits.push(`${item.qty} ×`);
   if (item.place) bits.push(item.place);
-  bits.push(item.expiryDate ? `good until ${prettyDate(item.expiryDate)}` : "no expiry");
-  if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
-  if (item.brand) bits.push(item.brand);
+  if (item.packagingShape === "jar" || item.packagingShape === "bag") {
+    // Asset-shape tiles: one short line (qty · place · short date).
+    // Brand and full wording live in the detail card.
+    const d = parseISODate(item.expiryDate);
+    bits.push(d ? `${d.getDate()} ${d.toLocaleDateString(undefined, { month: "short" })} ${String(d.getFullYear()).slice(2)}` : "no expiry");
+  } else {
+    bits.push(item.expiryDate ? `good until ${prettyDate(item.expiryDate)}` : "no expiry");
+    if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
+    if (item.brand) bits.push(item.brand);
+  }
   meta.textContent = bits.join(" · ");
 
   const actions = document.createElement("div");
@@ -586,7 +644,8 @@ function renderItem(item) {
 
   const clip = document.createElement("div");
   clip.className = "tile-clip";
-  clip.style.clipPath = tileClipPath(item);
+  // Jar tiles use the supplied jar.png mask (CSS), not the procedural clip.
+  if (item.packagingShape !== "jar") clip.style.clipPath = tileClipPath(item);
   clip.append(thumb, main);
   li.append(clip);
   li.tabIndex = 0;
@@ -729,12 +788,17 @@ async function lookupProduct(code) {
     p.image_front_small_url ||
     (sel.small && (sel.small.en || Object.values(sel.small)[0])) ||
     p.image_front_url || p.image_url || "";
-  // High-quality front photo, kept only for the full-screen detail card.
-  // The list and confirm sheet stay on the fast thumb above.
+  // Front-facing packshot for tiles/detail, in the Open Food Facts spec
+  // priority order: selected_images.front.display -> large ->
+  // image_front_url -> image_url. All URLs come from the API response —
+  // never constructed. (White-background quality cannot be reliably
+  // classified without inspecting pixels; selected front images are the
+  // curated packshots, and white packshots blend into the white cards.
+  // Backgrounds are never removed — white packaging parts stay intact.)
   const imageHQ =
-    p.image_front_url ||
-    (sel.large && (sel.large.en || Object.values(sel.large)[0])) ||
     (sel.display && (sel.display.en || Object.values(sel.display)[0])) ||
+    (sel.large && (sel.large.en || Object.values(sel.large)[0])) ||
+    p.image_front_url ||
     p.image_url || "";
 
   return {
