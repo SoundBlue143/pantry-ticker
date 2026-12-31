@@ -384,9 +384,81 @@ function render() {
 
 const TILE_SHAPES = ["jar", "bottle", "can", "box", "bag", "carton", "tub", "tube"];
 
+/* Procedural tile silhouettes: each product gets its own shape variation
+   from a deterministic seed (barcode, else name+brand), so a product's
+   card looks the same every visit but no two cards are identical.
+   Known packaging (Open Food Facts shape) picks the container family;
+   unknown products get a seeded organic blob. The clip-path is applied
+   to the tile wrapper — the shape IS the card, photo inside it. */
+function hashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function tileClipPath(item) {
+  const shape = TILE_SHAPES.includes(item.packagingShape) ? item.packagingShape : "blob";
+  const rnd = mulberry32(hashSeed(`${item.code || ""}|${item.name || ""}|${item.brand || ""}`));
+  const v = (min, max) => +(min + rnd() * (max - min)).toFixed(1);
+  const P = (pts) => `polygon(${pts.map((p) => `${p[0]}% ${p[1]}%`).join(", ")})`;
+  switch (shape) {
+    case "jar": {
+      const lid = v(30, 40), sh = v(18, 30), bw = v(43, 48), bc = v(6, 12);
+      return P([[50 - lid, 4], [50 + lid, 4], [50 + lid + 2, 10], [50 + bw, sh], [50 + bw, 100 - bc], [50 + bw - 6, 100], [50 - bw + 6, 100], [50 - bw, 100 - bc], [50 - bw, sh], [50 - lid - 2, 10]]);
+    }
+    case "bottle": {
+      const neck = v(9, 14), nh = v(12, 20), shY = v(34, 46), bw = v(42, 48);
+      return P([[50 - neck, 0], [50 + neck, 0], [50 + neck, nh], [50 + bw - 4, shY], [50 + bw, shY + 8], [50 + bw, 100], [50 - bw, 100], [50 - bw, shY + 8], [50 - bw + 4, shY], [50 - neck, nh]]);
+    }
+    case "can": {
+      const w = v(42, 47), t = v(3, 7);
+      return P([[50 - w + t, 2], [50 + w - t, 2], [50 + w, t + 4], [50 + w, 100 - t - 4], [50 + w - t, 98], [50 - w + t, 98], [50 - w, 100 - t - 4], [50 - w, t + 4]]);
+    }
+    case "box": {
+      const ix = v(1, 4), ch = v(5, 9);
+      return P([[ix + ch, 3], [100 - ix - ch, 3], [100 - ix, 3 + ch], [100 - ix, 100], [ix, 100], [ix, 3 + ch]]);
+    }
+    case "bag": {
+      const w = v(42, 47), teeth = 8, pts = [];
+      for (let i = 0; i < teeth; i++) pts.push([50 - w + (2 * w * i) / teeth, i % 2 ? 3 : 8]);
+      pts.push([50 + w, 12], [50 + w, 95], [50 + w - 5, 100], [50 - w + 5, 100], [50 - w, 95], [50 - w, 12]);
+      return P(pts);
+    }
+    case "carton": {
+      const apex = v(44, 56), w = v(42, 47);
+      return P([[apex, 0], [50 + w, 16], [50 + w, 100], [50 - w, 100], [50 - w, 16]]);
+    }
+    case "tub": {
+      const tw = v(46, 50), bw = v(36, 42);
+      return P([[50 - tw, 10], [50 + tw, 10], [50 + bw, 100], [50 - bw, 100]]);
+    }
+    case "tube": {
+      const tw = v(26, 34), nw = v(18, 26);
+      return P([[50 - tw, 2], [50 + tw, 2], [50 + tw - 6, 30], [50 + nw, 94], [50 + nw - 4, 100], [50 - nw + 4, 100], [50 - nw, 94], [50 - tw + 6, 30]]);
+    }
+    default: {
+      const n = 14, pts = [];
+      const radii = Array.from({ length: n }, () => v(41, 50));
+      for (let i = 0; i < n; i++) {
+        const a = (2 * Math.PI * i) / n;
+        const r = (radii[(i - 1 + n) % n] + radii[i] * 2 + radii[(i + 1) % n]) / 4;
+        pts.push([+(50 + r * Math.cos(a)).toFixed(1), +(50 + r * Math.sin(a)).toFixed(1)]);
+      }
+      return P(pts);
+    }
+  }
+}
+
 function renderItem(item) {
   const li = document.createElement("li");
-  li.className = "item" + (TILE_SHAPES.includes(item.packagingShape) ? ` shape-${item.packagingShape}` : "");
+  li.className = "item shape-" + (TILE_SHAPES.includes(item.packagingShape) ? item.packagingShape : "blob");
 
   const openEdit = () => openConfirmSheet({
     code: item.code || "",
@@ -460,12 +532,22 @@ function renderItem(item) {
   const editBtn = makeTextButton("Edit", openEdit, ICON.pencil);
 
   const removeBtn = makeTextButton("Remove", null, ICON.trash);
+
+  // Icon-only buttons: words live in aria-label/title; the visible label
+  // appears only when focused or when Remove is armed (see CSS).
+  const usedLabel = item.qty > 1 ? "Used one" : "Used up";
+  usedBtn.setAttribute("aria-label", usedLabel);
+  usedBtn.title = usedLabel;
+  editBtn.setAttribute("aria-label", "Edit dates");
+  editBtn.title = "Edit dates";
+  removeBtn.setAttribute("aria-label", "Remove item");
+  removeBtn.title = "Remove";
   let armed = false;
   let armTimer = null;
   removeBtn.addEventListener("click", () => {
     if (!armed) {
       armed = true;
-      removeBtn.labelSpan.textContent = "Tap again to remove";
+      removeBtn.labelSpan.textContent = "Tap again";
       removeBtn.classList.add("confirm-remove");
       armTimer = setTimeout(() => {
         armed = false;
@@ -484,7 +566,6 @@ function renderItem(item) {
   actions.append(usedBtn, editBtn, removeBtn);
   // Row actions act on the item; they must not also open the detail view.
   actions.addEventListener("click", (e) => e.stopPropagation());
-  main.append(name, meta, actions);
 
   const days = document.createElement("span");
   days.className = "days" + (diff !== null && diff <= 2 ? " soon" : "") + (diff === null ? " none" : "");
@@ -500,7 +581,14 @@ function renderItem(item) {
   days.append(daysNum, daysWord);
   days.setAttribute("aria-label", daysLabel(diff));
 
-  li.append(thumb, main, days);
+  // Number first, directly on the photo; then name, meta, icon actions.
+  main.append(days, name, meta, actions);
+
+  const clip = document.createElement("div");
+  clip.className = "tile-clip";
+  clip.style.clipPath = tileClipPath(item);
+  clip.append(thumb, main);
+  li.append(clip);
   li.tabIndex = 0;
   li.setAttribute("role", "button");
   li.setAttribute("aria-label", `View ${item.name}`);
@@ -527,6 +615,7 @@ function makeTextButton(label, onClick, iconSvg) {
   const btn = document.createElement("button");
   btn.type = "button";
   const labelSpan = document.createElement("span");
+  labelSpan.className = "lbl";
   labelSpan.textContent = label;
   btn.labelSpan = labelSpan;
   if (iconSvg) btn.insertAdjacentHTML("afterbegin", iconSvg);
