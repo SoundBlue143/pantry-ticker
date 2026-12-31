@@ -192,7 +192,8 @@ body {
 .shape-jar .days-num { font-size: clamp(30px, 10vw, 44px); }
 .shape-jar .days-word { font-size: clamp(18px, 6vw, 26px); }
 .shape-jar .item-meta { white-space: nowrap; font-size: clamp(10px, 2.6vw, 12.5px); }
-.shape-jar .thumb { height: 42%; object-fit: contain; transition: none; }
+.shape-jar .thumb { top: 16%; height: 40%; object-fit: contain; transition: none; }
+.shape-jar .days { position: absolute; top: 5%; left: 0; right: 0; z-index: 3; }
 .shape-jar:hover .thumb { scale: none; }
 .shape-jar .days.soon .days-num { color: #14532d; }
 .shape-jar .item-actions button {
