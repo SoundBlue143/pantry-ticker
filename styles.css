@@ -180,7 +180,7 @@ body {
 }
 .shape-jar .tile-clip::after { background: none; }
 .shape-jar .thumb {
-  top: 6%; left: 50%; right: auto; bottom: auto;
+  top: 9%; left: 50%; right: auto; bottom: auto;
   transform: translateX(-50%);
   width: 60%; height: auto; object-fit: contain;
 }
@@ -192,7 +192,7 @@ body {
 .shape-jar .days-num { font-size: clamp(30px, 10vw, 44px); }
 .shape-jar .days-word { font-size: clamp(18px, 6vw, 26px); }
 .shape-jar .item-meta { white-space: nowrap; font-size: clamp(10px, 2.6vw, 12.5px); }
-.shape-jar .thumb { height: 46%; object-fit: contain; transition: none; }
+.shape-jar .thumb { height: 42%; object-fit: contain; transition: none; }
 .shape-jar:hover .thumb { scale: none; }
 .shape-jar .days.soon .days-num { color: #14532d; }
 .shape-jar .item-actions button {
@@ -206,10 +206,20 @@ body {
    procedural bag silhouette until the supplied packet PNG lands in
    assets/ (then it becomes a mask exactly like the jar). */
 .shape-bag {
-  grid-column: 1 / -1; aspect-ratio: 21 / 9;
+  grid-column: 1 / -1; aspect-ratio: 1998 / 787;
   filter: drop-shadow(0 12px 20px rgba(96, 88, 64, 0.22));
 }
-.shape-bag .tile-clip { background: #ffffff; }
+.shape-bag .tile-clip {
+  background: #ffffff;
+  -webkit-mask-image: url("assets/packet.png");
+  mask-image: url("assets/packet.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
 .shape-bag .tile-clip::after { background: none; }
 .shape-bag .thumb {
   top: 50%; left: 4%; right: auto; bottom: auto;
@@ -222,10 +232,11 @@ body {
 .shape-bag:hover .thumb { scale: none; }
 .shape-bag .item-main {
   left: auto; right: 4%; top: 50%; bottom: auto; transform: translateY(-50%);
-  width: 48%; padding: 0; color: #14532d;
+  width: 48%; padding: 0 0 0 16px; color: #14532d;
+  border-left: 2px solid #a9c6ad;
 }
 .shape-bag .days { color: #14532d; }
-.shape-bag .days-num { font-size: clamp(30px, 8vw, 42px); }
+.shape-bag .days-num { font-size: clamp(28px, 7vw, 38px); }
 .shape-bag .days-word { font-size: clamp(18px, 5vw, 26px); }
 .shape-bag .item-name { color: #14532d; font-size: clamp(18px, 5vw, 26px); }
 .shape-bag .item-meta { color: #14532d; white-space: nowrap; font-size: clamp(10px, 2.4vw, 13px); }
