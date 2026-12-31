@@ -411,8 +411,14 @@ function trimWhiteBorders(img) {
       }
     }
     if (maxX < 0) return null;
+    const bw0 = maxX - minX + 1, bh0 = maxY - minY + 1;
+    if (bw0 >= w * 0.97 && bh0 >= h * 0.97) return null;
+    // Fixed 10px inset after the white-margin crop (only when a white
+    // margin was actually found): removes the last off-white fringe so
+    // the photo's white edge matches the card silhouette's white.
+    const inset = Math.max(0, Math.min(10, Math.floor((maxX - minX) / 4), Math.floor((maxY - minY) / 4)));
+    minX += inset; minY += inset; maxX -= inset; maxY -= inset;
     const bw = maxX - minX + 1, bh = maxY - minY + 1;
-    if (bw >= w * 0.97 && bh >= h * 0.97) return null;
     const out = document.createElement("canvas");
     out.width = bw; out.height = bh;
     out.getContext("2d").drawImage(c, minX, minY, bw, bh, 0, 0, bw, bh);
@@ -644,8 +650,9 @@ function renderItem(item) {
 
   const clip = document.createElement("div");
   clip.className = "tile-clip";
-  // Jar tiles use the supplied jar.png mask (CSS), not the procedural clip.
-  if (item.packagingShape !== "jar") clip.style.clipPath = tileClipPath(item);
+  // Jar and packet tiles use the supplied asset masks (CSS), not the
+  // procedural clip-path.
+  if (item.packagingShape !== "jar" && item.packagingShape !== "bag") clip.style.clipPath = tileClipPath(item);
   clip.append(thumb, main);
   li.append(clip);
   li.tabIndex = 0;
