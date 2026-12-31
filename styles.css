@@ -133,11 +133,13 @@ body {
 
 .status-line { min-height: 1.4em; margin: var(--s-3) 0 0; font-size: 19px; font-weight: 700; line-height: 1.4; color: var(--muted); }
 
-/* Saved items: watch-style bubble grid. Each tile is the product photo
-   full-bleed with the card's data over a bottom scrim — the same data as
-   the detail card, in miniature. The grid scrolls through YOUR finite
-   saved items only (spatial browsing, never an endless content feed):
-   it ends at the last item. Even tiles drop half a row for the
+/* Saved items: watch-style staggered grid of procedurally shaped tiles.
+   Each tile's silhouette IS the card (clip-path set inline by the
+   seeded generator in app.js): packaging shapes for known containers,
+   a unique organic blob otherwise. The product photo fills the shape
+   and all data sits directly on it. The grid scrolls through YOUR
+   finite saved items only (spatial browsing, never an endless content
+   feed): it ends at the last item. Even tiles drop half a row for the
    honeycomb stagger; the grid's bottom padding absorbs the offset. */
 .items {
   list-style: none; margin: var(--s-5) 0 0; padding: 0 0 var(--s-4);
@@ -146,45 +148,34 @@ body {
 }
 .items:empty { display: none; }
 
+/* The shape IS the card: no rectangular tile behind it. A clipped
+   wrapper (.tile-clip, clip-path set inline by the procedural generator
+   in app.js) holds photo + scrim + data; the page dot-grid shows
+   through around the silhouette. All information sits directly on the
+   product photo — the days number first, biggest, with no chip box. */
 .item {
-  position: relative; aspect-ratio: 4 / 5; overflow: hidden;
-  border-radius: 28px; border: 1px solid var(--line);
-  background: #0f281c; color: #eef4ec; cursor: pointer;
+  position: relative; aspect-ratio: 4 / 5;
+  color: #eef4ec; cursor: pointer; background: transparent;
 }
 .item:nth-child(even) { transform: translateY(var(--s-4)); }
-.item::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(to top, rgba(7, 20, 13, 0.93) 0%, rgba(7, 20, 13, 0.6) 52%, rgba(7, 20, 13, 0.2) 78%, rgba(7, 20, 13, 0) 100%);
+.tile-clip { position: absolute; inset: 0; overflow: hidden; background: #0f281c; }
+.tile-clip::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: linear-gradient(to top, rgba(7, 20, 13, 0.93) 0%, rgba(7, 20, 13, 0.55) 50%, rgba(7, 20, 13, 0.15) 78%, rgba(7, 20, 13, 0) 100%);
 }
 .thumb {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; border: 0; border-radius: 0; background: #0f281c;
 }
 .thumb-fallback {
-  display: grid; place-items: center; align-items: start; padding-top: 64px;
+  display: grid; place-items: center;
   color: #eef4ec; background: #0f281c;
   font-family: "Doto", sans-serif; font-weight: 800; font-size: 72px;
 }
-/* Packaging silhouettes: when Open Food Facts knows the container
-   (jar/bottle/can/box/bag/carton/tub/tube), the tile photo is masked
-   into that container's outline in the upper zone; the data panel at
-   the bottom stays put and fully readable. Unknown packaging keeps
-   the full-bleed bubble. Hand-tuned polygons (classification route) —
-   no per-image ML contour tracing. */
-.item[class*="shape-"] .thumb {
-  inset: auto; top: 12px; left: 50%; transform: translateX(-50%);
-  width: 68%; height: 55%;
-}
-.item[class*="shape-"] .thumb-fallback { align-items: center; padding-top: 0; }
-.shape-jar .thumb { clip-path: polygon(20% 5%, 80% 5%, 83% 15%, 89% 24%, 89% 92%, 82% 100%, 18% 100%, 11% 92%, 11% 24%, 17% 15%); }
-.shape-bottle .thumb { width: 52%; clip-path: polygon(38% 0%, 62% 0%, 62% 15%, 67% 25%, 90% 40%, 92% 100%, 8% 100%, 10% 40%, 33% 25%, 38% 15%); }
-.shape-can .thumb { width: 56%; clip-path: polygon(7% 3%, 93% 3%, 97% 9%, 97% 91%, 93% 97%, 7% 97%, 3% 91%, 3% 9%); }
-.shape-box .thumb { width: 76%; clip-path: polygon(5% 7%, 95% 7%, 100% 13%, 100% 100%, 0% 100%, 0% 13%); }
-.shape-bag .thumb { width: 70%; clip-path: polygon(9% 11%, 17% 4%, 25% 11%, 33% 4%, 41% 11%, 49% 4%, 57% 11%, 65% 4%, 73% 11%, 81% 4%, 89% 11%, 92% 17%, 92% 96%, 8% 96%, 8% 17%); }
-.shape-carton .thumb { width: 60%; clip-path: polygon(50% 0%, 87% 14%, 92% 21%, 92% 100%, 8% 100%, 8% 21%, 13% 14%); }
-.shape-tub .thumb { width: 74%; clip-path: polygon(2% 12%, 98% 12%, 90% 100%, 10% 100%); }
-.shape-tube .thumb { width: 54%; clip-path: polygon(22% 3%, 78% 3%, 68% 28%, 58% 94%, 42% 94%, 32% 28%); }
-.item-main { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: var(--s-3); min-width: 0; }
+.item-main { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: var(--s-3); min-width: 0; text-align: center; }
+.shape-bottle .item-main { padding-left: 12%; padding-right: 12%; }
+.shape-blob .item-main { padding-bottom: 15%; }
+.shape-tube .item-main { padding-bottom: 22%; }
 .item-name {
   font-family: "Doto", sans-serif; font-size: 21px; font-weight: 800; line-height: 1.15;
   margin: 0 0 var(--s-1); overflow-wrap: break-word; color: #eef4ec;
@@ -192,40 +183,43 @@ body {
 }
 .item-meta { font-size: 15px; font-weight: 600; color: rgba(238, 244, 236, 0.94); margin: 0; line-height: 1.35; }
 
-/* The number is the tile's headline: biggest thing on the card, readable
-   in one glance. Framed as days you have ("good for"), never a shrinking
-   countdown threat — monochrome chip, inverted only when time is short. */
+/* The number is the tile's headline: biggest thing on the card, directly
+   on the photo, readable in one glance. No chip, no box of its own. */
 .days {
-  position: absolute; z-index: 2; top: var(--s-3); left: var(--s-3);
-  display: flex; align-items: baseline; gap: 6px;
-  padding: var(--s-2) 12px; border-radius: 16px;
-  background: rgba(15, 40, 28, 0.72); color: #eef4ec;
-  border: 1px solid rgba(238, 244, 236, 0.35);
+  display: flex; align-items: baseline; justify-content: center; gap: 8px;
+  color: #eef4ec; margin: 0 0 var(--s-1);
 }
-.days-num { font-family: "Doto", sans-serif; font-size: 40px; font-weight: 800; line-height: 0.9; }
-.days-word { font-size: 14px; font-weight: 700; }
-/* Monochrome urgency: inverted poles instead of a second hue. */
-.days.soon { background: #e9f1e8; color: #0f281c; border-color: transparent; }
+.days-num { font-family: "Doto", sans-serif; font-size: clamp(52px, 17vw, 68px); font-weight: 800; line-height: 0.9; }
+.days-word { font-size: 17px; font-weight: 700; }
+.days.soon .days-num { color: #ffffff; }
 
-.item-actions { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); margin-top: 12px; }
+/* Icon-only actions: round glass buttons. Text stays hidden until the
+   button is focused or armed (remove confirms with its label shown);
+   aria-labels and title tooltips carry the words for everyone else. */
+.item-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 12px; }
 .item-actions button {
-  display: inline-flex; align-items: center; gap: 6px;
-  background: none; border: 0; padding: var(--s-1) 0; cursor: pointer; white-space: nowrap;
-  font: inherit; font-size: 15px; font-weight: 700; color: #eef4ec;
+  width: 42px; height: 42px; padding: 0; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  background: rgba(15, 40, 28, 0.62); border: 1px solid rgba(238, 244, 236, 0.45);
+  color: #eef4ec; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 15px; font-weight: 700;
 }
-.item-actions button svg { width: 16px; height: 16px; flex: none; }
-.item-actions button:hover { color: #ffffff; }
-.item-actions .confirm-remove {
-  background: #eef4ec; color: #0f281c; border-radius: 999px;
-  padding: var(--s-1) 10px; font-weight: 800;
+.item-actions button svg { width: 20px; height: 20px; flex: none; }
+.item-actions button .lbl { display: none; }
+.item-actions button.confirm-remove,
+.item-actions button:focus-visible { width: auto; padding: 0 14px; }
+.item-actions button.confirm-remove .lbl,
+.item-actions button:focus-visible .lbl { display: inline; font-size: 14px; font-weight: 800; }
+.item-actions button.confirm-remove {
+  background: #eef4ec; color: #0f281c; border-color: transparent;
 }
+.item-actions button:hover { color: #ffffff; border-color: rgba(238, 244, 236, 0.85); }
 
 .empty { padding: var(--s-5) 0; }
 .empty-title { margin: 0; font-family: "Doto", sans-serif; font-size: 26px; font-weight: 800; line-height: 1.2; }
 .items:not(:empty) + .empty { display: none; }
 
-.upload-row { margin-top: var(--s-3); }
-.upload-row .text-btn { text-decoration: underline; text-underline-offset: 4px; }
+.upload-row { margin-top: var(--s-3); display: flex; justify-content: center; }
 .photo-lightbox { align-items: center; }
 #lightbox-img {
   max-width: 100%; max-height: calc(100dvh - 170px); object-fit: contain;
@@ -502,14 +496,12 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
   .brand { font-size: 23px; }
   .heading-row h1 { font-size: 31px; }
   .scan-btn { font-size: 21px; padding: var(--s-3) var(--s-2); }
-  .item { border-radius: 24px; }
   .thumb-fallback { font-size: 56px; }
   .item-main { padding: var(--s-3) 12px 12px; }
   .item-name { font-size: 19px; }
   .item-meta { font-size: 14px; }
-  .days { padding: 6px 10px; }
-  .days-num { font-size: 32px; }
-  .days-word { font-size: 12px; }
+  .days-num { font-size: 46px; }
+  .days-word { font-size: 15px; }
   .detail-name { font-size: 30px; }
   .dot-font-number { font-size: clamp(72px, 24vw, 104px); }
 }
