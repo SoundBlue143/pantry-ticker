@@ -163,6 +163,85 @@ body {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
   background: linear-gradient(to top, rgba(7, 20, 13, 0.93) 0%, rgba(7, 20, 13, 0.55) 50%, rgba(7, 20, 13, 0.15) 78%, rgba(7, 20, 13, 0) 100%);
 }
+/* Jar tiles: the supplied jar.png (assets/jar.png, used byte-for-byte) is
+   the card via CSS mask — white interior, product photo inside at 60%
+   centred above, all data below it on white. No scrim, no pill. */
+.shape-jar { aspect-ratio: 1024 / 1536; filter: drop-shadow(0 14px 22px rgba(96, 88, 64, 0.25)); }
+.shape-jar .tile-clip {
+  background: #ffffff;
+  -webkit-mask-image: url("assets/jar.png");
+  mask-image: url("assets/jar.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+.shape-jar .tile-clip::after { background: none; }
+.shape-jar .thumb {
+  top: 6%; left: 50%; right: auto; bottom: auto;
+  transform: translateX(-50%);
+  width: 60%; height: auto; object-fit: contain;
+}
+.shape-jar .thumb-fallback { background: transparent; color: #a9c6ad; font-size: 64px; }
+.shape-jar .item-main { left: 11%; right: 11%; bottom: 5%; color: #14532d; }
+.shape-jar .item-name { color: #14532d; }
+.shape-jar .item-meta { color: #14532d; }
+.shape-jar .days { color: #14532d; }
+.shape-jar .days-num { font-size: clamp(30px, 10vw, 44px); }
+.shape-jar .days-word { font-size: clamp(18px, 6vw, 26px); }
+.shape-jar .item-meta { white-space: nowrap; font-size: clamp(10px, 2.6vw, 12.5px); }
+.shape-jar .thumb { height: 46%; object-fit: contain; transition: none; }
+.shape-jar:hover .thumb { scale: none; }
+.shape-jar .days.soon .days-num { color: #14532d; }
+.shape-jar .item-actions button {
+  background: rgba(255, 255, 255, 0.8); border-color: rgba(20, 83, 45, 0.45); color: #14532d;
+}
+.shape-jar .item-actions button:hover { color: #14532d; border-color: #14532d; }
+.shape-jar .item-actions button.confirm-remove { background: #14532d; color: #eef4ec; border-color: transparent; }
+
+/* Biscuit/snack packet tiles (shape-bag): wide horizontal packet spanning
+   the grid, photo left, data right — the reference layout. White card;
+   procedural bag silhouette until the supplied packet PNG lands in
+   assets/ (then it becomes a mask exactly like the jar). */
+.shape-bag {
+  grid-column: 1 / -1; aspect-ratio: 21 / 9;
+  filter: drop-shadow(0 12px 20px rgba(96, 88, 64, 0.22));
+}
+.shape-bag .tile-clip { background: #ffffff; }
+.shape-bag .tile-clip::after { background: none; }
+.shape-bag .thumb {
+  top: 50%; left: 4%; right: auto; bottom: auto;
+  transform: translateY(-50%);
+  width: 40%; height: 74%; object-fit: contain; transition: none;
+}
+.shape-bag .thumb-fallback {
+  background: transparent; color: #a9c6ad; font-size: 48px;
+}
+.shape-bag:hover .thumb { scale: none; }
+.shape-bag .item-main {
+  left: auto; right: 4%; top: 50%; bottom: auto; transform: translateY(-50%);
+  width: 48%; padding: 0; color: #14532d;
+}
+.shape-bag .days { color: #14532d; }
+.shape-bag .days-num { font-size: clamp(30px, 8vw, 42px); }
+.shape-bag .days-word { font-size: clamp(18px, 5vw, 26px); }
+.shape-bag .item-name { color: #14532d; font-size: clamp(18px, 5vw, 26px); }
+.shape-bag .item-meta { color: #14532d; white-space: nowrap; font-size: clamp(10px, 2.4vw, 13px); }
+.shape-bag .item-actions {
+  border-top: 2px solid #a9c6ad; padding-top: 6px; margin-top: 10px; gap: 0; flex-wrap: nowrap;
+}
+.shape-bag .item-actions button {
+  flex: 1; width: auto; height: 40px; border: 0; border-radius: 0;
+  background: none; color: #14532d;
+}
+.shape-bag .item-actions button + button { border-left: 2px solid #a9c6ad; }
+.shape-bag .item-actions button svg { width: 24px; height: 24px; }
+.shape-bag .item-actions button:hover { color: #14532d; background: #f2f7f0; }
+.shape-bag .item-actions button.confirm-remove {
+  background: #14532d; color: #eef4ec; border-radius: 999px; border-left-color: transparent;
+}
 .thumb {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; border: 0; border-radius: 0; background: #0f281c;
@@ -190,21 +269,21 @@ body {
   color: #eef4ec; margin: 0 0 var(--s-1);
 }
 .days-num { font-family: "Doto", sans-serif; font-size: clamp(52px, 17vw, 68px); font-weight: 800; line-height: 0.9; }
-.days-word { font-size: 17px; font-weight: 700; }
+.days-word { font-family: "Doto", sans-serif; font-size: clamp(26px, 8vw, 34px); font-weight: 800; }
 .days.soon .days-num { color: #ffffff; }
 
 /* Icon-only actions: round glass buttons. Text stays hidden until the
    button is focused or armed (remove confirms with its label shown);
    aria-labels and title tooltips carry the words for everyone else. */
-.item-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 12px; }
+.item-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 .item-actions button {
-  width: 42px; height: 42px; padding: 0; border-radius: 999px;
+  width: 36px; height: 36px; padding: 0; border-radius: 999px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   background: rgba(15, 40, 28, 0.62); border: 1px solid rgba(238, 244, 236, 0.45);
   color: #eef4ec; cursor: pointer; white-space: nowrap;
   font: inherit; font-size: 15px; font-weight: 700;
 }
-.item-actions button svg { width: 20px; height: 20px; flex: none; }
+.item-actions button svg { width: 18px; height: 18px; flex: none; }
 .item-actions button .lbl { display: none; }
 .item-actions button.confirm-remove,
 .item-actions button:focus-visible { width: auto; padding: 0 14px; }
