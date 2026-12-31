@@ -63,7 +63,9 @@ const els = {
   detailExpiry: $("detail-expiry"),
   detailMeta: $("detail-meta"),
   detailUsed: $("detail-used"),
+  detailUsedLabel: $("detail-used-label"),
   detailRemove: $("detail-remove"),
+  detailRemoveLabel: $("detail-remove-label"),
 };
 
 let items = loadItems();
@@ -393,27 +395,31 @@ function renderItem(item) {
     found: true,
   }, item);
 
-  // The user's own pack photo is the item's face; database photo is fallback.
-  const primarySrc = item.packPhoto || item.image || "";
-  const fallbackSrc = item.packPhoto && item.image ? item.image : "";
-  const thumb = document.createElement(primarySrc ? "img" : "div");
-  thumb.className = primarySrc ? "thumb" : "thumb thumb-fallback";
-  if (primarySrc) {
-    thumb.src = primarySrc;
-    if (fallbackSrc) thumb.dataset.fallback = fallbackSrc;
-    thumb.alt = item.packPhoto ? `${item.name} — your pack photo` : "";
+  // Tile background: the clean database product photo first, then the
+  // smaller database photo, then your own pack photo; a letter panel
+  // only if every image source fails. (Backgrounds are decorative —
+  // the item name beside them carries the meaning.)
+  const candidates = [...new Set([item.imageHQ, item.image, item.packPhoto].filter(Boolean))];
+  const thumb = document.createElement(candidates.length ? "img" : "div");
+  thumb.className = candidates.length ? "thumb" : "thumb thumb-fallback";
+  if (candidates.length) {
+    thumb.alt = "";
+    thumb.setAttribute("aria-hidden", "true");
     thumb.loading = "lazy";
+    let ci = 0;
     thumb.addEventListener("error", () => {
-      if (thumb.dataset.fallback) {
-        thumb.src = thumb.dataset.fallback;
-        delete thumb.dataset.fallback;
+      ci += 1;
+      if (ci < candidates.length) {
+        thumb.src = candidates[ci];
         return;
       }
       const fb = document.createElement("div");
       fb.className = "thumb thumb-fallback";
       fb.textContent = (item.name.trim()[0] || "?").toUpperCase();
+      fb.setAttribute("aria-hidden", "true");
       thumb.replaceWith(fb);
     });
+    thumb.src = candidates[0];
     // Tap anywhere on the card opens the detail view (handler on the li).
   } else {
     thumb.textContent = (item.name.trim()[0] || "?").toUpperCase();
@@ -433,7 +439,7 @@ function renderItem(item) {
   const bits = [];
   if (item.qty > 1) bits.push(`${item.qty} ×`);
   if (item.place) bits.push(item.place);
-  bits.push(item.expiryDate ? `expires ${prettyDate(item.expiryDate)}` : "no expiry");
+  bits.push(item.expiryDate ? `good until ${prettyDate(item.expiryDate)}` : "no expiry");
   if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
   if (item.brand) bits.push(item.brand);
   meta.textContent = bits.join(" · ");
@@ -446,21 +452,21 @@ function renderItem(item) {
     if (item.qty <= 0) items = items.filter((it) => it.id !== item.id);
     saveItems();
     render();
-  });
+  }, ICON.check);
 
-  const editBtn = makeTextButton("Edit", openEdit);
+  const editBtn = makeTextButton("Edit", openEdit, ICON.pencil);
 
-  const removeBtn = makeTextButton("Remove", null);
+  const removeBtn = makeTextButton("Remove", null, ICON.trash);
   let armed = false;
   let armTimer = null;
   removeBtn.addEventListener("click", () => {
     if (!armed) {
       armed = true;
-      removeBtn.textContent = "Tap again to remove";
+      removeBtn.labelSpan.textContent = "Tap again to remove";
       removeBtn.classList.add("confirm-remove");
       armTimer = setTimeout(() => {
         armed = false;
-        removeBtn.textContent = "Remove";
+        removeBtn.labelSpan.textContent = "Remove";
         removeBtn.classList.remove("confirm-remove");
       }, 3000);
       return;
@@ -479,7 +485,17 @@ function renderItem(item) {
 
   const days = document.createElement("span");
   days.className = "days" + (diff !== null && diff <= 2 ? " soon" : "") + (diff === null ? " none" : "");
-  days.textContent = daysLabel(diff);
+  const daysNum = document.createElement("span");
+  daysNum.className = "days-num";
+  const daysWord = document.createElement("span");
+  daysWord.className = "days-word";
+  if (diff === null) { daysNum.textContent = "—"; daysWord.textContent = "no date"; }
+  else if (diff < 0) { daysNum.textContent = "0"; daysWord.textContent = "past"; }
+  else if (diff === 0) { daysNum.textContent = "0"; daysWord.textContent = "today"; }
+  else if (diff === 1) { daysNum.textContent = "1"; daysWord.textContent = "day"; }
+  else { daysNum.textContent = String(Math.min(diff, 999)); daysWord.textContent = "days"; }
+  days.append(daysNum, daysWord);
+  days.setAttribute("aria-label", daysLabel(diff));
 
   li.append(thumb, main, days);
   li.tabIndex = 0;
@@ -496,10 +512,22 @@ function renderItem(item) {
   return li;
 }
 
-function makeTextButton(label, onClick) {
+/* Lucide icons (ISC licence, icons/LICENSE-LUCIDE.txt), inlined with
+   currentColor strokes; icon files also kept under icons/lucide/. */
+const ICON = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+};
+
+function makeTextButton(label, onClick, iconSvg) {
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.textContent = label;
+  const labelSpan = document.createElement("span");
+  labelSpan.textContent = label;
+  btn.labelSpan = labelSpan;
+  if (iconSvg) btn.insertAdjacentHTML("afterbegin", iconSvg);
+  btn.appendChild(labelSpan);
   if (onClick) btn.addEventListener("click", onClick);
   return btn;
 }
@@ -522,7 +550,7 @@ function resetDetailRemove() {
   detailRemoveArmed = false;
   if (detailRemoveTimer) clearTimeout(detailRemoveTimer);
   detailRemoveTimer = null;
-  if (els.detailRemove) els.detailRemove.textContent = "Remove";
+  if (els.detailRemoveLabel) els.detailRemoveLabel.textContent = "Remove";
 }
 
 function openDetail(item) {
@@ -535,22 +563,22 @@ function openDetail(item) {
   let dotText;
   let daysText;
   if (diff === null) {
-    kicker = "Expiry"; dotText = "--"; daysText = "No expiry set";
+    kicker = "No date"; dotText = "--"; daysText = "No expiry date set";
   } else if (diff < 0) {
-    kicker = "Expired"; dotText = String(Math.max(diff, -99)); daysText = daysLabel(diff);
+    kicker = "Past"; dotText = String(Math.max(diff, -99)); daysText = daysLabel(diff);
   } else if (diff === 0) {
-    kicker = "Expires"; dotText = "0"; daysText = "today";
+    kicker = "Today"; dotText = "0"; daysText = "Last good day is today";
   } else if (diff === 1) {
-    kicker = "Expires in"; dotText = "1"; daysText = "tomorrow";
+    kicker = "Good for"; dotText = "1"; daysText = "Good for 1 day";
   } else {
-    kicker = "Expires in"; dotText = String(Math.min(diff, 999)); daysText = `${diff} days`;
+    kicker = "Good for"; dotText = String(Math.min(diff, 999)); daysText = `Good for ${diff} days`;
   }
   els.detailKicker.textContent = kicker;
   els.detailDotnum.textContent = dotText;
   els.detailDotnum.setAttribute("aria-label", daysText);
   els.detailDaysText.textContent = daysText;
   els.detailName.textContent = item.name;
-  els.detailExpiry.textContent = item.expiryDate ? `Expires ${prettyDate(item.expiryDate)}` : "";
+  els.detailExpiry.textContent = item.expiryDate ? `Good until ${prettyDate(item.expiryDate)}` : "";
   const bits = [];
   if (item.brand) bits.push(item.brand);
   if (item.place) bits.push(item.place);
@@ -558,7 +586,7 @@ function openDetail(item) {
   if (item.purchaseDate) bits.push(`bought ${prettyDate(item.purchaseDate)}`);
   if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
   els.detailMeta.textContent = bits.join(" · ");
-  els.detailUsed.textContent = item.qty > 1 ? "Used one" : "Used up";
+  els.detailUsedLabel.textContent = item.qty > 1 ? "Used one" : "Used up";
 
   // Database front photo first (high quality), your pack photo as fallback;
   // a plain letter panel if neither loads. The confirm sheet still shows
@@ -2154,7 +2182,7 @@ els.detailUsed.addEventListener("click", () => {
 els.detailRemove.addEventListener("click", () => {
   if (!detailRemoveArmed) {
     detailRemoveArmed = true;
-    els.detailRemove.textContent = "Tap again to remove";
+    els.detailRemoveLabel.textContent = "Tap again to remove";
     detailRemoveTimer = setTimeout(resetDetailRemove, 3000);
     return;
   }
