@@ -413,15 +413,38 @@ function trimWhiteBorders(img) {
     if (maxX < 0) return null;
     const bw0 = maxX - minX + 1, bh0 = maxY - minY + 1;
     if (bw0 >= w * 0.97 && bh0 >= h * 0.97) return null;
-    // Fixed 10px inset after the white-margin crop (only when a white
-    // margin was actually found): removes the last off-white fringe so
-    // the photo's white edge matches the card silhouette's white.
-    const inset = Math.max(0, Math.min(10, Math.floor((maxX - minX) / 4), Math.floor((maxY - minY) / 4)));
-    minX += inset; minY += inset; maxX -= inset; maxY -= inset;
-    const bw = maxX - minX + 1, bh = maxY - minY + 1;
+    // Feather, don't crop: pad the trimmed photo by 10px on white, blur
+    // that frame hard, then lay the sharp photo back inset by 10px. The
+    // visible blend is a 20px band straddling the old edge (10px blurred
+    // inside + 10px blurred outside); the product interior — labels and
+    // text included — stays perfectly sharp.
+    const FEATHER = 10;
+    const crop = document.createElement("canvas");
+    crop.width = bw0; crop.height = bh0;
+    crop.getContext("2d").drawImage(c, minX, minY, bw0, bh0, 0, 0, bw0, bh0);
+    const padded = document.createElement("canvas");
+    padded.width = bw0 + FEATHER * 2; padded.height = bh0 + FEATHER * 2;
+    const pctx = padded.getContext("2d");
+    pctx.fillStyle = "#ffffff";
+    pctx.fillRect(0, 0, padded.width, padded.height);
+    pctx.drawImage(crop, FEATHER, FEATHER);
+    const blurred = document.createElement("canvas");
+    blurred.width = padded.width; blurred.height = padded.height;
+    const bctx = blurred.getContext("2d");
+    bctx.fillStyle = "#ffffff";
+    bctx.fillRect(0, 0, blurred.width, blurred.height);
+    bctx.filter = "blur(12px)";
+    bctx.drawImage(padded, 0, 0);
+    bctx.filter = "none";
     const out = document.createElement("canvas");
-    out.width = bw; out.height = bh;
-    out.getContext("2d").drawImage(c, minX, minY, bw, bh, 0, 0, bw, bh);
+    out.width = padded.width; out.height = padded.height;
+    const octx = out.getContext("2d");
+    octx.drawImage(blurred, 0, 0);
+    if (bw0 > FEATHER * 3 && bh0 > FEATHER * 3) {
+      octx.drawImage(crop, FEATHER * 2, FEATHER * 2, bw0 - FEATHER * 2, bh0 - FEATHER * 2);
+    } else {
+      octx.drawImage(crop, FEATHER, FEATHER);
+    }
     return out.toDataURL("image/jpeg", 0.88);
   } catch (_) {
     return null;
@@ -645,15 +668,19 @@ function renderItem(item) {
   days.append(daysNum, daysWord);
   days.setAttribute("aria-label", daysLabel(diff));
 
-  // Number first, directly on the photo; then name, meta, icon actions.
-  main.append(days, name, meta, actions);
+  // Jar tiles: the days count leaves the stack and sits on top of the
+  // card (CSS-absolute), the photo shifts down under it, and name/meta/
+  // actions follow directly below the photo.
+  const isJar = item.packagingShape === "jar";
+  main.append(...(isJar ? [] : [days]), name, meta, actions);
 
   const clip = document.createElement("div");
   clip.className = "tile-clip";
   // Jar and packet tiles use the supplied asset masks (CSS), not the
   // procedural clip-path.
-  if (item.packagingShape !== "jar" && item.packagingShape !== "bag") clip.style.clipPath = tileClipPath(item);
+  if (!isJar && item.packagingShape !== "bag") clip.style.clipPath = tileClipPath(item);
   clip.append(thumb, main);
+  if (isJar) clip.append(days);
   li.append(clip);
   li.tabIndex = 0;
   li.setAttribute("role", "button");
