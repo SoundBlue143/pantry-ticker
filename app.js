@@ -53,6 +53,17 @@ const els = {
   dbPhoto: $("db-photo"),
   packFigure: $("pack-figure"),
   packPhoto: $("pack-photo"),
+  detail: $("item-detail"),
+  detailPhoto: $("detail-photo"),
+  detailFallback: $("detail-fallback"),
+  detailKicker: $("detail-kicker"),
+  detailDotnum: $("detail-dotnum"),
+  detailDaysText: $("detail-days-text"),
+  detailName: $("detail-name"),
+  detailExpiry: $("detail-expiry"),
+  detailMeta: $("detail-meta"),
+  detailUsed: $("detail-used"),
+  detailRemove: $("detail-remove"),
 };
 
 let items = loadItems();
@@ -72,6 +83,10 @@ function animationPause(ms) {
 }
 
 let sheetDbImage = "";    // database photo shown in confirm sheet
+let sheetDbHQ = "";       // high-quality database photo for the detail card
+let currentDetailId = null;
+let detailRemoveArmed = false;
+let detailRemoveTimer = null;
 let sheetPackPhoto = "";  // user's captured pack photo (data URL) for this sheet
 let pendingUnlabelled = null; // date found without a readable title
 
@@ -104,10 +119,10 @@ function saveItems() {
         .sort((a, b) => String(a.purchaseDate || "").localeCompare(String(b.purchaseDate || "")))[0];
       if (!oldest) break;
       oldest.packPhoto = "";
-      setStatus("Saved — oldest pack photo dropped (device storage full). Dates are safe.");
+      setStatus("Saved. Oldest photo dropped — storage full.");
     }
   }
-  setStatus("Could not save on this device (storage unavailable).");
+  setStatus("Could not save on this device.");
   return false;
 }
 
@@ -356,8 +371,8 @@ function sortedItems() {
 function render() {
   els.items.replaceChildren();
   const sorted = sortedItems();
-  els.count.textContent = sorted.length
-    ? `${sorted.length} item${sorted.length === 1 ? "" : "s"}`
+  els.count.innerHTML = sorted.length
+    ? `<span class="dot-num">${sorted.length}</span> item${sorted.length === 1 ? "" : "s"}`
     : "";
 
   for (const item of sorted) {
@@ -374,6 +389,7 @@ function renderItem(item) {
     name: item.name,
     brand: item.brand || "",
     image: item.image || "",
+    imageHQ: item.imageHQ || "",
     found: true,
   }, item);
 
@@ -398,7 +414,7 @@ function renderItem(item) {
       fb.textContent = (item.name.trim()[0] || "?").toUpperCase();
       thumb.replaceWith(fb);
     });
-    thumb.addEventListener("click", openEdit);
+    // Tap anywhere on the card opens the detail view (handler on the li).
   } else {
     thumb.textContent = (item.name.trim()[0] || "?").toUpperCase();
     thumb.setAttribute("aria-hidden", "true");
@@ -417,7 +433,7 @@ function renderItem(item) {
   const bits = [];
   if (item.qty > 1) bits.push(`${item.qty} ×`);
   if (item.place) bits.push(item.place);
-  bits.push(item.expiryDate ? `expires ${prettyDate(item.expiryDate)}` : "no expiry set");
+  bits.push(item.expiryDate ? `expires ${prettyDate(item.expiryDate)}` : "no expiry");
   if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
   if (item.brand) bits.push(item.brand);
   meta.textContent = bits.join(" · ");
@@ -432,7 +448,7 @@ function renderItem(item) {
     render();
   });
 
-  const editBtn = makeTextButton("Edit dates", openEdit);
+  const editBtn = makeTextButton("Edit", openEdit);
 
   const removeBtn = makeTextButton("Remove", null);
   let armed = false;
@@ -457,6 +473,8 @@ function renderItem(item) {
   });
 
   actions.append(usedBtn, editBtn, removeBtn);
+  // Row actions act on the item; they must not also open the detail view.
+  actions.addEventListener("click", (e) => e.stopPropagation());
   main.append(name, meta, actions);
 
   const days = document.createElement("span");
@@ -464,6 +482,17 @@ function renderItem(item) {
   days.textContent = daysLabel(diff);
 
   li.append(thumb, main, days);
+  li.tabIndex = 0;
+  li.setAttribute("role", "button");
+  li.setAttribute("aria-label", `View ${item.name}`);
+  li.addEventListener("click", () => openDetail(item));
+  li.addEventListener("keydown", (e) => {
+    if (e.target !== li) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openDetail(item);
+    }
+  });
   return li;
 }
 
@@ -479,6 +508,85 @@ function setStatus(text) {
   els.status.textContent = text || "";
 }
 
+function setLoaderVisible(visible) {
+  document.querySelectorAll(".app-loader").forEach((el) => { el.hidden = !visible; });
+}
+
+/* ---------- dot-matrix numbers ----------
+   Rendered in Doto (SIL OFL 1.1, self-hosted subset in fonts/,
+   see styles.css @font-face) via the .dot-font-number class. */
+
+/* ---------- item detail (full-bleed photo card) ---------- */
+
+function resetDetailRemove() {
+  detailRemoveArmed = false;
+  if (detailRemoveTimer) clearTimeout(detailRemoveTimer);
+  detailRemoveTimer = null;
+  if (els.detailRemove) els.detailRemove.textContent = "Remove";
+}
+
+function openDetail(item) {
+  if (!item) return;
+  currentDetailId = item.id;
+  resetDetailRemove();
+
+  const diff = daysUntil(item.expiryDate);
+  let kicker;
+  let dotText;
+  let daysText;
+  if (diff === null) {
+    kicker = "Expiry"; dotText = "--"; daysText = "No expiry set";
+  } else if (diff < 0) {
+    kicker = "Expired"; dotText = String(Math.max(diff, -99)); daysText = daysLabel(diff);
+  } else if (diff === 0) {
+    kicker = "Expires"; dotText = "0"; daysText = "today";
+  } else if (diff === 1) {
+    kicker = "Expires in"; dotText = "1"; daysText = "tomorrow";
+  } else {
+    kicker = "Expires in"; dotText = String(Math.min(diff, 999)); daysText = `${diff} days`;
+  }
+  els.detailKicker.textContent = kicker;
+  els.detailDotnum.textContent = dotText;
+  els.detailDotnum.setAttribute("aria-label", daysText);
+  els.detailDaysText.textContent = daysText;
+  els.detailName.textContent = item.name;
+  els.detailExpiry.textContent = item.expiryDate ? `Expires ${prettyDate(item.expiryDate)}` : "";
+  const bits = [];
+  if (item.brand) bits.push(item.brand);
+  if (item.place) bits.push(item.place);
+  if (item.qty > 1) bits.push(`${item.qty} ×`);
+  if (item.purchaseDate) bits.push(`bought ${prettyDate(item.purchaseDate)}`);
+  if (item.packagedDate) bits.push(`packed ${prettyDate(item.packagedDate)}`);
+  els.detailMeta.textContent = bits.join(" · ");
+  els.detailUsed.textContent = item.qty > 1 ? "Used one" : "Used up";
+
+  // Database front photo first (high quality), your pack photo as fallback;
+  // a plain letter panel if neither loads. The confirm sheet still shows
+  // the pack photo whole — this card is for seeing the product, not dates.
+  const src = item.imageHQ || item.image || item.packPhoto || "";
+  els.detailFallback.textContent = (item.name.trim()[0] || "?").toUpperCase();
+  els.detailFallback.hidden = false;
+  els.detailPhoto.hidden = true;
+  els.detailPhoto.dataset.fallbackSrc = item.packPhoto && item.packPhoto !== src ? item.packPhoto : "";
+  if (src) {
+    els.detailPhoto.src = src;
+  } else {
+    els.detailPhoto.removeAttribute("src");
+  }
+  els.detail.hidden = false;
+  const closeBtn = $("detail-close");
+  if (closeBtn) closeBtn.focus({ preventScroll: true });
+}
+
+function closeDetail() {
+  els.detail.hidden = true;
+  currentDetailId = null;
+  resetDetailRemove();
+  els.detailPhoto.removeAttribute("src");
+  els.detailPhoto.hidden = true;
+  els.detailFallback.hidden = false;
+}
+
 /* ---------- product lookup (Open Food Facts) ---------- */
 
 async function lookupProduct(code) {
@@ -487,7 +595,7 @@ async function lookupProduct(code) {
   if (!res.ok) throw new Error(`lookup failed: ${res.status}`);
   const data = await res.json();
   const p = data && data.product;
-  if (!p) return { found: false, name: "", brand: "", image: "" };
+  if (!p) return { found: false, name: "", brand: "", image: "", imageHQ: "" };
 
   const name = (p.product_name_en || p.product_name || "").trim();
   const brand = (p.brands || "").split(",")[0].trim();
@@ -501,8 +609,19 @@ async function lookupProduct(code) {
     p.image_front_small_url ||
     (sel.small && (sel.small.en || Object.values(sel.small)[0])) ||
     p.image_front_url || p.image_url || "";
+  // High-quality front photo, kept only for the full-screen detail card.
+  // The list and confirm sheet stay on the fast thumb above.
+  const imageHQ =
+    p.image_front_url ||
+    (sel.large && (sel.large.en || Object.values(sel.large)[0])) ||
+    (sel.display && (sel.display.en || Object.values(sel.display)[0])) ||
+    p.image_url || "";
 
-  return { found: Boolean(name), name, brand, image: /^https:\/\//.test(image) ? image : "" };
+  return {
+    found: Boolean(name), name, brand,
+    image: /^https:\/\//.test(image) ? image : "",
+    imageHQ: /^https:\/\//.test(imageHQ) ? imageHQ : "",
+  };
 }
 
 /* ---------- confirm sheet ---------- */
@@ -537,7 +656,7 @@ function showUnlabelledSuggestion(cand) {
   pendingUnlabelled = cand;
   const near = cand.context ? ` near “${cand.context}”` : "";
   els.unlabelledText.textContent =
-    `Found ${cand.tokenText} (${prettyDate(cand.iso)})${near} with no clear label. Which date is it?`;
+    `Found ${cand.tokenText} (${prettyDate(cand.iso)})${near} — no label. Which date is it?`;
   els.unlabelledRow.hidden = false;
 }
 
@@ -546,6 +665,7 @@ function openConfirmSheet(product, existingItem) {
   editingId = existingItem ? existingItem.id : null;
   expiryTouched = false;
   sheetDbImage = product.image || (existingItem ? (existingItem.image || "") : "");
+  sheetDbHQ = product.imageHQ || (existingItem ? (existingItem.imageHQ || "") : "");
   sheetPackPhoto = existingItem ? (existingItem.packPhoto || "") : "";
   els.formError.textContent = "";
   els.lookupNote.textContent = "";
@@ -566,7 +686,7 @@ function openConfirmSheet(product, existingItem) {
     if (suggested) {
       els.fExpiry.value = suggested;
       els.lookupNote.textContent =
-        "Expiry pre-filled — please glance at the pack stamp and adjust if it differs.";
+        "Expiry pre-filled — check the stamp.";
     }
   }
 
@@ -579,19 +699,19 @@ function openConfirmSheet(product, existingItem) {
 
   const brandLine = [product.brand, product.code ? `Barcode ${product.code}` : ""]
     .filter(Boolean).join(" · ");
-  els.codeLine.textContent = editingId ? "Editing saved item" : brandLine;
+  els.codeLine.textContent = editingId ? "Editing" : brandLine;
 
   if (!editingId && !product.found && product.code) {
     els.lookupNote.textContent =
       (els.lookupNote.textContent ? els.lookupNote.textContent + " " : "") +
-      "Not in Open Food Facts yet — name it yourself. (Contributing it back comes later; nothing is uploaded now.)";
+      "Not in the database — name it yourself.";
   }
 
   if (!editingId && product.code) {
     const existing = items.find((it) => (it.code || "") === product.code);
     if (existing) {
       els.duplicateNote.textContent =
-        `You already have ${existing.qty} — saving adds ${els.fQty.value || 1} more and updates the dates.`;
+        `Already ${existing.qty} here — saving adds ${els.fQty.value || 1} and updates the dates.`;
     }
   }
 
@@ -606,6 +726,7 @@ function closeConfirmSheet() {
   pending = null;
   editingId = null;
   sheetDbImage = "";
+  sheetDbHQ = "";
   sheetPackPhoto = "";
   updatePhotoCompare();
 }
@@ -613,7 +734,7 @@ function closeConfirmSheet() {
 function saveFromSheet() {
   const name = els.fName.value.trim();
   if (!name) {
-    els.formError.textContent = "Give it a name first — even a short one helps future-you.";
+    els.formError.textContent = "Add a name.";
     els.fName.focus();
     return;
   }
@@ -622,7 +743,7 @@ function saveFromSheet() {
   const expiryDate = els.fExpiry.value || "";
   const packagedDate = els.fPackaged.value || "";
   if (packagedDate && expiryDate && packagedDate >= expiryDate) {
-    els.formError.textContent = "Packaged date must be before the expiry date. Fix Packaged on, or clear it if that read was wrong.";
+    els.formError.textContent = "Packaged must be before expiry.";
     els.fPackaged.focus();
     return;
   }
@@ -640,6 +761,7 @@ function saveFromSheet() {
       item.place = place;
       if (sheetPackPhoto) item.packPhoto = sheetPackPhoto;
       if (!item.image && sheetDbImage) item.image = sheetDbImage;
+      if (!item.imageHQ && sheetDbHQ) item.imageHQ = sheetDbHQ;
     }
     setStatus("Saved.");
   } else {
@@ -654,10 +776,11 @@ function saveFromSheet() {
       existing.expiryDate = expiryDate;
       existing.place = place;
       if (!existing.image && pending.image) existing.image = pending.image;
+      if (!existing.imageHQ && pending.imageHQ) existing.imageHQ = pending.imageHQ;
       if (sheetPackPhoto) existing.packPhoto = sheetPackPhoto;
       if (packagedDate) existing.packagedDate = packagedDate;
       if (!existing.brand && pending.brand) existing.brand = pending.brand;
-      setStatus(`Added — now ${existing.qty} in total.`);
+      setStatus(`Added. Now ${existing.qty}.`);
     } else {
       items.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -665,6 +788,7 @@ function saveFromSheet() {
         name,
         brand: pending ? (pending.brand || "") : "",
         image: pending ? (pending.image || "") : "",
+        imageHQ: pending ? (pending.imageHQ || "") : "",
         packPhoto: sheetPackPhoto || "",
         purchaseDate,
         expiryDate,
@@ -672,7 +796,7 @@ function saveFromSheet() {
         qty,
         place,
       });
-      setStatus("Saved. Done — nothing else to do here.");
+      setStatus("Saved.");
     }
   }
 
@@ -687,20 +811,22 @@ async function handleCode(rawCode, source) {
   const gs1 = parseGS1(rawCode);
   const code = gs1.gtin || String(rawCode || "").replace(/[\s-]/g, "");
   if (code.length < 6) {
-    setStatus("That doesn't look like a full barcode — check the number and try again.");
+    setStatus("Check the barcode number.");
     return;
   }
 
   stopScanner();
   setStatus("Looking up…");
+  setLoaderVisible(true);
 
   let product;
   try {
     product = await lookupProduct(code);
   } catch (_) {
-    product = { found: false, name: "", brand: "", image: "" };
-    setStatus("Couldn't reach the product database — you can still add it by hand.");
+    product = { found: false, name: "", brand: "", image: "", imageHQ: "" };
+    setStatus("No database connection — add it by hand.");
   }
+  setLoaderVisible(false);
   product.code = code;
   if (gs1.expiry) product.suggestedExpiry = gs1.expiry;
   setStatus("");
@@ -731,7 +857,7 @@ async function startScanner() {
   els.scanner.hidden = false;
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    els.scannerError.textContent = "Camera isn't available here — type the barcode number instead.";
+    els.scannerError.textContent = "Camera unavailable — type the number.";
     return;
   }
 
@@ -784,7 +910,7 @@ async function startScanner() {
     });
   } catch (_) {
     els.scannerError.textContent =
-      "Couldn't start the camera (permission denied, or this browser can't scan). Type the number instead — it works just as well.";
+      "Camera blocked — type the number.";
     stopScanner(true);
   }
 }
@@ -926,11 +1052,11 @@ async function startDateScanner() {
     ? ([pending.name, pending.brand].filter(Boolean).join(" · ") || pending.code || "")
     : "";
   els.dateProductLine.textContent = label
-    ? `For ${label} — show its printed expiry stamp.`
-    : "Show the printed expiry stamp.";
+    ? `${label} — printed date.`
+    : "Printed date.";
   els.dateScanner.hidden = false;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    els.dateStatus.textContent = "Camera isn't available here — type the date instead.";
+    els.dateStatus.textContent = "Camera unavailable — type the date.";
     return;
   }
   try {
@@ -943,7 +1069,7 @@ async function startDateScanner() {
     setupTorch();
     startSharpnessMeter();
   } catch (_) {
-    els.dateStatus.textContent = "Couldn't start the camera (permission denied?). Type the date instead.";
+    els.dateStatus.textContent = "Camera blocked — type the date.";
     stopDateScanner(true);
   }
 }
@@ -1479,8 +1605,8 @@ function updateEngineNote() {
   let cached = false;
   try { cached = Boolean(localStorage.getItem(ENGINE_CACHE_KEY)); } catch (_) {}
   els.engineNote.textContent = cached
-    ? "Smart OCR model is cached on this device — stamp captures start instantly."
-    : "Smart OCR model downloads once on first stamp scan, then stays cached on this device.";
+    ? "OCR model saved on this device."
+    : "OCR model downloads once, then stays here.";
 }
 
 async function paddleWords(ocr, canvas) {
@@ -1776,18 +1902,19 @@ async function handleUploadedImageFile(file) {
   try {
     canvas = await imageFileToCanvas(file);
   } catch (_) {
-    setStatus("Couldn't read that image format — try a JPG or PNG photo.");
+    setStatus("Use a JPG or PNG photo.");
     return;
   }
   if (els.confirmSheet.hidden) {
     openConfirmSheet({ code: "", name: "", brand: "", image: "", found: false }, null);
   }
   els.dateScanner.hidden = false;
-  els.dateStatus.textContent = "Reading your uploaded photo…";
+  els.dateStatus.textContent = "Reading photo…";
   try {
     await processCapturedCanvas(canvas, [{ canvas, score: 0 }], false);
   } catch (_) {
-    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the dates instead.";
+    els.dateStatus.textContent = "Read failed. Photo kept — type the dates.";
+    setLoaderVisible(false);
     stopDateScanner();
   }
 }
@@ -1808,13 +1935,14 @@ async function capturePrintedDate() {
   if (!dateStream) return;
   btn.disabled = true;
   try {
-    els.dateStatus.textContent = "Steady… capturing a few frames…";
+    els.dateStatus.textContent = "Capturing…";
     const frames = await grabBurstFrames(els.dateVideo);
     await processCapturedCanvas(frames[0].canvas, frames, true);
   } catch (_) {
-    els.dateStatus.textContent = "Reading failed (network/OCR unavailable). Your photo is kept — type the date instead.";
+    els.dateStatus.textContent = "Read failed. Photo kept — type the date.";
     if (dateStream) restoreLiveVideo();
   } finally {
+    setLoaderVisible(false);
     btn.disabled = false;
   }
 }
@@ -1830,10 +1958,11 @@ async function processCapturedCanvas(canvas, frames, liveInset) {
     // Freeze the frame in the lens, target the stamp, go grayscale+
     // contrast while the targeted crop is cleaned and read, then
     // highlight the exact token that was read before storing it.
+    setLoaderVisible(true);
     showFrozenFrame(canvas);
     let result = await processStampCanvas(canvas, {
       onLoading: () => {
-        els.dateStatus.textContent = "Loading smart OCR model (first time only — please wait, then it's instant)…";
+        els.dateStatus.textContent = "Loading OCR (once)…";
       },
       onTarget: (target) => {
         if (target) {
@@ -1841,8 +1970,8 @@ async function processCapturedCanvas(canvas, frames, liveInset) {
           els.scanTarget.hidden = false;
         }
         els.dateStatus.textContent = target
-          ? "Date located — cleaning it up to read…"
-          : "No clear stamp located — trying the middle of the pack…";
+          ? "Date found — reading…"
+          : "No stamp found — trying the middle…";
       },
       onReading: () => {
         els.dateFrozen.classList.add("reading");
@@ -1869,11 +1998,11 @@ async function processCapturedCanvas(canvas, frames, liveInset) {
     // expiry date is a misread, never a fact — blank it and warn.
     let validationWarning = "";
     if (result.iso && result.packagedIso && result.packagedIso >= result.iso) {
-      validationWarning = "Packaged date read doesn't precede expiry — left blank for you to check.";
+      validationWarning = "Packaged can't be after expiry — left blank.";
       result.packagedIso = "";
     }
     if (result.iso && secondIso && secondIso !== result.iso) {
-      validationWarning += `${validationWarning ? " " : ""}Frames disagreed on USE BY (${prettyDate(result.iso)} vs ${prettyDate(secondIso)}) — please check the packet.`;
+      validationWarning += `${validationWarning ? " " : ""}Frames disagree on USE BY (${prettyDate(result.iso)} vs ${prettyDate(secondIso)}) — check the packet.`;
     }
     // A "expiry" date before the bought-on date is almost certainly a
     // manufacturing/packaged date wearing the wrong title (a real
@@ -1885,13 +2014,14 @@ async function processCapturedCanvas(canvas, frames, liveInset) {
         tokenText: result.target ? result.target.tokenText : result.iso,
         context: result.target ? result.target.labelText : "",
       };
-      validationWarning += `${validationWarning ? " " : ""}That date is before the bought-on date, so it is probably the packaged/manufacturing date — not auto-filled as expiry.`;
+      validationWarning += `${validationWarning ? " " : ""}That date is before Bought on — likely the packaged date. Not saved as expiry.`;
       result.iso = "";
     }
 
     const isoDate = result.iso ? parseISODate(result.iso) : null;
     const isoPlausible = Boolean(isoDate && plausibleYear(isoDate.getFullYear()));
     if (isoPlausible) {
+      setLoaderVisible(false);
       els.fExpiry.value = result.iso;
       expiryTouched = true;
       if (result.packagedIso) els.fPackaged.value = result.packagedIso;
@@ -1909,30 +2039,32 @@ async function processCapturedCanvas(canvas, frames, liveInset) {
         detected.push(`${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}`);
       }
       els.lookupNote.textContent =
-        `Detected in your photo: ${detected.join(" · ")}. Please check against the packet before saving.` +
+        `Detected: ${detected.join(" · ")}. Check the packet.` +
         (validationWarning ? ` ${validationWarning}` : "");
-      setStatus("Dates detected from your pack photo.");
+      setStatus("Date read.");
     } else if (result.packagedIso || suspectUnlabelled || result.unlabelled) {
+      setLoaderVisible(false);
       if (result.packagedIso) els.fPackaged.value = result.packagedIso;
       const cand = suspectUnlabelled || result.unlabelled;
       if (cand) showUnlabelledSuggestion(cand);
       els.dateStatus.textContent = cand
-        ? `Found ${cand.tokenText} — but which date it is isn't clear. Please confirm in the next screen.`
-        : `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — but no USE BY date read yet. Recapture closer to that part, or type it below.`;
+        ? `Found ${cand.tokenText} — confirm below.`
+        : `Found ${result.packagedTitle || "PKD"} ${prettyDate(result.packagedIso)} — no expiry read. Recapture or type it.`;
       await animationPause(650);
       if (liveInset) restoreLiveVideo();
       const parts = [];
       if (result.packagedIso) {
-        parts.push(`Detected in your photo: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}.`);
+        parts.push(`Detected: ${result.packagedTitle || "PKD"} — ${prettyDate(result.packagedIso)}.`);
       }
       if (cand) {
-        parts.push(`Found ${cand.tokenText} (${prettyDate(cand.iso)}) with no clear label — use the buttons above to say which date it is.`);
+        parts.push(`Found ${cand.tokenText} (${prettyDate(cand.iso)}) — no label. Tap below to say which.`);
       }
       els.lookupNote.textContent =
         parts.join(" ") + (validationWarning ? ` ${validationWarning}` : "");
     } else {
+      setLoaderVisible(false);
       els.dateStatus.textContent =
-        "Couldn't read a date there. Get closer to the stamp, add light, recapture — or type the dates below. Your photo is kept either way.";
+        "No date read. Closer to the stamp, more light — or type it. Photo kept.";
       await animationPause(650);
       if (liveInset) restoreLiveVideo();
     }
@@ -1985,6 +2117,54 @@ $("date-upload-input").addEventListener("change", (e) => {
   handleUploadedImageFile(file);
 });
 els.packPhoto.addEventListener("click", () => openPhotoLightbox(sheetPackPhoto));
+
+$("detail-close").addEventListener("click", closeDetail);
+els.detailPhoto.addEventListener("load", () => {
+  els.detailPhoto.hidden = false;
+  els.detailFallback.hidden = true;
+});
+els.detailPhoto.addEventListener("error", () => {
+  const fb = els.detailPhoto.dataset.fallbackSrc;
+  if (fb) {
+    els.detailPhoto.dataset.fallbackSrc = "";
+    els.detailPhoto.src = fb;
+  } else {
+    els.detailPhoto.hidden = true;
+    els.detailFallback.hidden = false;
+  }
+});
+$("detail-edit").addEventListener("click", () => {
+  const item = items.find((it) => it.id === currentDetailId);
+  if (!item) return;
+  closeDetail();
+  openConfirmSheet({
+    code: item.code || "", name: item.name, brand: item.brand || "",
+    image: item.image || "", imageHQ: item.imageHQ || "", found: true,
+  }, item);
+});
+els.detailUsed.addEventListener("click", () => {
+  const item = items.find((it) => it.id === currentDetailId);
+  if (!item) return;
+  item.qty -= 1;
+  if (item.qty <= 0) items = items.filter((it) => it.id !== item.id);
+  saveItems();
+  render();
+  closeDetail();
+});
+els.detailRemove.addEventListener("click", () => {
+  if (!detailRemoveArmed) {
+    detailRemoveArmed = true;
+    els.detailRemove.textContent = "Tap again to remove";
+    detailRemoveTimer = setTimeout(resetDetailRemove, 3000);
+    return;
+  }
+  const id = currentDetailId;
+  items = items.filter((it) => it.id !== id);
+  saveItems();
+  render();
+  closeDetail();
+  setStatus("Removed.");
+});
 $("lightbox-close").addEventListener("click", closePhotoLightbox);
 els.photoLightbox.addEventListener("click", (e) => {
   if (e.target === els.photoLightbox || e.target === els.lightboxImg) closePhotoLightbox();
@@ -1993,13 +2173,13 @@ $("unlabelled-as-expiry").addEventListener("click", () => {
   if (!pendingUnlabelled) return;
   els.fExpiry.value = pendingUnlabelled.iso;
   expiryTouched = true;
-  els.lookupNote.textContent = "Set as Expires on from your photo — please check against the packet before saving.";
+  els.lookupNote.textContent = "Set as Expires on — check the packet.";
   hideUnlabelledSuggestion();
 });
 $("unlabelled-as-packaged").addEventListener("click", () => {
   if (!pendingUnlabelled) return;
   els.fPackaged.value = pendingUnlabelled.iso;
-  els.lookupNote.textContent = "Set as Packaged on from your photo — please check against the packet before saving.";
+  els.lookupNote.textContent = "Set as Packaged on — check the packet.";
   hideUnlabelledSuggestion();
 });
 
@@ -2056,6 +2236,7 @@ document.querySelectorAll('input[name="theme"]').forEach((r) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!els.photoLightbox.hidden) closePhotoLightbox();
+  else if (!els.detail.hidden) closeDetail();
   else if (!els.dateScanner.hidden) stopDateScanner();
   else if (!els.confirmSheet.hidden) closeConfirmSheet();
   else if (!els.settingsSheet.hidden) els.settingsSheet.hidden = true;
