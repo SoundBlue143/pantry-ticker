@@ -165,6 +165,25 @@ body {
   color: #eef4ec; background: #0f281c;
   font-family: "Doto", sans-serif; font-weight: 800; font-size: 72px;
 }
+/* Packaging silhouettes: when Open Food Facts knows the container
+   (jar/bottle/can/box/bag/carton/tub/tube), the tile photo is masked
+   into that container's outline in the upper zone; the data panel at
+   the bottom stays put and fully readable. Unknown packaging keeps
+   the full-bleed bubble. Hand-tuned polygons (classification route) —
+   no per-image ML contour tracing. */
+.item[class*="shape-"] .thumb {
+  inset: auto; top: 12px; left: 50%; transform: translateX(-50%);
+  width: 68%; height: 55%;
+}
+.item[class*="shape-"] .thumb-fallback { align-items: center; padding-top: 0; }
+.shape-jar .thumb { clip-path: polygon(20% 5%, 80% 5%, 83% 15%, 89% 24%, 89% 92%, 82% 100%, 18% 100%, 11% 92%, 11% 24%, 17% 15%); }
+.shape-bottle .thumb { width: 52%; clip-path: polygon(38% 0%, 62% 0%, 62% 15%, 67% 25%, 90% 40%, 92% 100%, 8% 100%, 10% 40%, 33% 25%, 38% 15%); }
+.shape-can .thumb { width: 56%; clip-path: polygon(7% 3%, 93% 3%, 97% 9%, 97% 91%, 93% 97%, 7% 97%, 3% 91%, 3% 9%); }
+.shape-box .thumb { width: 76%; clip-path: polygon(5% 7%, 95% 7%, 100% 13%, 100% 100%, 0% 100%, 0% 13%); }
+.shape-bag .thumb { width: 70%; clip-path: polygon(9% 11%, 17% 4%, 25% 11%, 33% 4%, 41% 11%, 49% 4%, 57% 11%, 65% 4%, 73% 11%, 81% 4%, 89% 11%, 92% 17%, 92% 96%, 8% 96%, 8% 17%); }
+.shape-carton .thumb { width: 60%; clip-path: polygon(50% 0%, 87% 14%, 92% 21%, 92% 100%, 8% 100%, 8% 21%, 13% 14%); }
+.shape-tub .thumb { width: 74%; clip-path: polygon(2% 12%, 98% 12%, 90% 100%, 10% 100%); }
+.shape-tube .thumb { width: 54%; clip-path: polygon(22% 3%, 78% 3%, 68% 28%, 58% 94%, 42% 94%, 32% 28%); }
 .item-main { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; padding: var(--s-3); min-width: 0; }
 .item-name {
   font-family: "Doto", sans-serif; font-size: 21px; font-weight: 800; line-height: 1.15;
@@ -460,7 +479,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .detail-close:active, .text-btn:active, .chips span:active {
   transform: scale(0.985);
 }
-.thumb { transition: transform 0.18s ease; }
+.thumb { transition: transform 0.18s ease, scale 0.18s ease; }
 /* faint dot texture on the main CTA ties it to the dot-grid background */
 .scan-btn {
   background-image: radial-gradient(circle, color-mix(in srgb, var(--accent-ink) 16%, transparent) 1px, transparent 1.6px);
@@ -469,7 +488,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 @media (hover: hover) {
   .scan-btn:hover, .primary-btn:hover { filter: brightness(1.06); }
   .ghost-btn:hover { filter: brightness(1.04); }
-  .item:hover .thumb { transform: scale(1.05); }
+  .item:hover .thumb { scale: 1.05; }
 }
 
 @media (prefers-reduced-motion: reduce) {
