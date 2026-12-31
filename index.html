@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="PantryTicker — scan a barcode, see what's expiring, use it before it wastes. Calm, minimal, useful. Never addictive.">
   <title>PantryTicker</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2348685a'/%3E%3Ctext x='32' y='44' font-family='Arial' font-size='34' font-weight='700' fill='white' text-anchor='middle'%3EP%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f281c'/%3E%3Ctext x='32' y='44' font-family='Arial' font-size='34' font-weight='700' fill='white' text-anchor='middle'%3EP%3C/text%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/doto-subset.woff2" as="font" type="font/woff2" crossorigin="anonymous">
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
+  <canvas id="shader-bg" aria-hidden="true"></canvas>
   <div class="page">
     <header class="topbar">
       <div class="brand">Pantry<span>Ticker</span></div>
@@ -26,27 +28,32 @@
       <form class="manual-row" id="manual-form">
         <label class="sr-only" for="manual-code">Or type a barcode number</label>
         <input id="manual-code" inputmode="numeric" autocomplete="off"
-               placeholder="Barcode number" aria-label="Barcode number">
+               placeholder="Barcode" aria-label="Barcode number">
         <button type="submit" class="ghost-btn">Add</button>
       </form>
 
       <div class="upload-row">
-        <button type="button" class="text-btn" id="upload-test-btn">Test with a pack photo</button>
+        <button type="button" class="text-btn" id="upload-test-btn">Add from photo</button>
         <input type="file" id="upload-test-input" accept="image/*" hidden>
       </div>
 
-      <p class="status-line" id="status-line" role="status"></p>
+      <div class="status-row">
+        <div class="loader app-loader" id="main-loader" hidden aria-hidden="true">
+          <div class="cell d-0"></div><div class="cell d-1"></div><div class="cell d-2"></div>
+          <div class="cell d-1"></div><div class="cell d-2"></div><div class="cell d-2"></div>
+          <div class="cell d-3"></div><div class="cell d-3"></div><div class="cell d-4"></div>
+        </div>
+        <p class="status-line" id="status-line" role="status"></p>
+      </div>
 
       <section id="list-wrap" aria-live="polite">
         <ul class="items" id="items"></ul>
         <div class="empty" id="empty-state">
           <p class="empty-title">Nothing ticking right now.</p>
-          <p class="empty-sub">Scan a snack or grocery, confirm its dates — that's all.</p>
         </div>
       </section>
 
-      <p class="foot-note">Stored only on this device. Product lookup via Open Food Facts.<br>
-      <span class="build-label">Functionality test · v0.8.0</span></p>
+      <p class="foot-note">Stored on this device.</p>
     </main>
   </div>
 
@@ -57,11 +64,11 @@
       <button type="button" class="text-btn" id="scanner-close">Cancel</button>
     </div>
     <video id="scanner-video" class="scanner-video" playsinline muted></video>
-    <p class="scanner-hint">Point the camera at the barcode.</p>
+    <p class="scanner-hint">Point at the barcode.</p>
     <p class="scanner-error" id="scanner-error"></p>
     <form class="manual-row scanner-manual" id="scanner-manual-form">
       <label class="sr-only" for="scanner-code">Type barcode number</label>
-      <input id="scanner-code" inputmode="numeric" autocomplete="off" placeholder="Type the number instead">
+      <input id="scanner-code" inputmode="numeric" autocomplete="off" placeholder="Number">
       <button type="submit" class="ghost-btn">Use code</button>
     </form>
   </div>
@@ -74,18 +81,18 @@
 
       <div class="field">
         <label for="f-name">Name</label>
-        <input id="f-name" type="text" autocomplete="off" placeholder="e.g. Oat biscuits">
+        <input id="f-name" type="text" autocomplete="off">
       </div>
       <p class="code-line" id="code-line"></p>
 
       <div class="photo-compare" id="photo-compare" hidden>
         <figure id="db-figure">
           <img id="db-photo" alt="Product photo from the database">
-          <figcaption>From database</figcaption>
+          <figcaption>Database</figcaption>
         </figure>
         <figure id="pack-figure">
           <img id="pack-photo" alt="Your photo of the pack">
-          <figcaption>Your pack photo</figcaption>
+          <figcaption>Your photo</figcaption>
         </figure>
       </div>
 
@@ -102,7 +109,7 @@
 
       <div class="field-row">
         <div class="field">
-          <label for="f-packaged">Packaged on <span class="optional">(optional)</span></label>
+          <label for="f-packaged">Packaged on</label>
           <input id="f-packaged" type="date">
         </div>
         <div class="field field-qty">
@@ -122,18 +129,18 @@
       <div class="unlabelled-row" id="unlabelled-row" hidden>
         <p class="sheet-note" id="unlabelled-text"></p>
         <div class="unlabelled-actions">
-          <button type="button" class="ghost-btn" id="unlabelled-as-expiry">Use as Expires on</button>
-          <button type="button" class="ghost-btn" id="unlabelled-as-packaged">Use as Packaged on</button>
+          <button type="button" class="ghost-btn" id="unlabelled-as-expiry">Expires on</button>
+          <button type="button" class="ghost-btn" id="unlabelled-as-packaged">Packaged on</button>
         </div>
       </div>
 
-      <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Show the expiry stamp to the camera</button>
+      <button type="button" class="ghost-btn date-scan-btn" id="scan-date-btn">Read printed date</button>
       <p class="sheet-note" id="duplicate-note"></p>
       <p class="form-error" id="form-error"></p>
 
       <div class="sheet-actions">
         <button type="button" class="text-btn" id="confirm-cancel">Cancel</button>
-        <button type="button" class="primary-btn" id="confirm-save">Save item</button>
+        <button type="button" class="primary-btn" id="confirm-save">Save</button>
       </div>
     </div>
   </div>
@@ -152,16 +159,21 @@
       <div class="scan-target" id="scan-target" hidden><span class="scan-line"></span></div>
       <div class="found-box" id="found-box" hidden></div>
     </div>
-    <p class="scanner-hint">Step 2: fill the guide with the stamp line (USE BY / PKD dates) — we'll find it for you.</p>
+    <p class="scanner-hint">Fit the stamp line in the frame.</p>
     <div class="sharp-row" id="sharp-row" hidden>
       <span>Sharpness</span>
       <div class="sharp-meter"><div class="sharp-fill" id="sharp-fill"></div></div>
     </div>
+    <div class="loader app-loader" id="date-loader" hidden aria-hidden="true">
+      <div class="cell d-0"></div><div class="cell d-1"></div><div class="cell d-2"></div>
+      <div class="cell d-1"></div><div class="cell d-2"></div><div class="cell d-2"></div>
+      <div class="cell d-3"></div><div class="cell d-3"></div><div class="cell d-4"></div>
+    </div>
     <p class="scanner-error" id="date-status"></p>
-    <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture date</button>
+    <button type="button" class="primary-btn date-capture-btn" id="date-capture">Capture</button>
     <div class="date-actions">
-      <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates manually</button>
-      <button type="button" class="ghost-btn" id="date-upload-btn">Upload image</button>
+      <button type="button" class="ghost-btn date-manual-btn" id="date-manual-btn">Type dates</button>
+      <button type="button" class="ghost-btn" id="date-upload-btn">Photo</button>
       <button type="button" class="ghost-btn" id="torch-btn" aria-pressed="false" hidden>Torch</button>
     </div>
     <input type="file" id="date-upload-input" accept="image/*" hidden>
@@ -170,11 +182,33 @@
   <!-- Enlarged pack photo -->
   <div class="overlay photo-lightbox" id="photo-lightbox" hidden>
     <div class="scanner-head">
-      <span>Your pack photo</span>
+      <span>Your photo</span>
       <button type="button" class="text-btn" id="lightbox-close">Close</button>
     </div>
     <img id="lightbox-img" alt="Your pack photo, enlarged">
-    <p class="scanner-hint">Tap anywhere to close</p>
+  </div>
+
+  <!-- Item detail: full-bleed photo, dark fade, big dot-matrix countdown -->
+  <div class="overlay detail-overlay" id="item-detail" hidden>
+    <div class="detail-card" role="dialog" aria-modal="true" aria-labelledby="detail-name">
+      <img id="detail-photo" alt="" hidden>
+      <div class="detail-fallback" id="detail-fallback" aria-hidden="true">?</div>
+      <div class="detail-scrim" aria-hidden="true"></div>
+      <button type="button" class="detail-close" id="detail-close">Close</button>
+      <div class="detail-info">
+        <p class="detail-kicker" id="detail-kicker">Expires in</p>
+        <div class="detail-dotnum dot-font-number" id="detail-dotnum" role="img" aria-label=""></div>
+        <p class="detail-days-text" id="detail-days-text"></p>
+        <h2 class="detail-name" id="detail-name"></h2>
+        <p class="detail-expiry" id="detail-expiry"></p>
+        <p class="detail-meta" id="detail-meta"></p>
+        <div class="detail-actions">
+          <button type="button" class="primary-btn" id="detail-edit">Edit</button>
+          <button type="button" class="detail-ghost" id="detail-used">Used up</button>
+          <button type="button" class="detail-ghost" id="detail-remove">Remove</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Settings -->
@@ -185,11 +219,10 @@
       <fieldset class="field">
         <legend>Appearance</legend>
         <div class="chips" id="theme-chips">
-          <label><input type="radio" name="theme" value="light"><span>Calm light</span></label>
-          <label><input type="radio" name="theme" value="dark"><span>Calm dark</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
           <label><input type="radio" name="theme" value="system"><span>System</span></label>
         </div>
-        <p class="sheet-note">The default view stays minimal either way — this only changes colours.</p>
       </fieldset>
 
       <p class="sheet-note" id="engine-note"></p>
@@ -200,6 +233,7 @@
     </div>
   </div>
 
+  <script src="shader-bg.js"></script>
   <script src="app.js"></script>
   <script>
     if ("serviceWorker" in navigator) {
