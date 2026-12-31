@@ -382,9 +382,11 @@ function render() {
   }
 }
 
+const TILE_SHAPES = ["jar", "bottle", "can", "box", "bag", "carton", "tub", "tube"];
+
 function renderItem(item) {
   const li = document.createElement("li");
-  li.className = "item";
+  li.className = "item" + (TILE_SHAPES.includes(item.packagingShape) ? ` shape-${item.packagingShape}` : "");
 
   const openEdit = () => openConfirmSheet({
     code: item.code || "",
@@ -392,6 +394,7 @@ function renderItem(item) {
     brand: item.brand || "",
     image: item.image || "",
     imageHQ: item.imageHQ || "",
+    packagingShape: item.packagingShape || "",
     found: true,
   }, item);
 
@@ -623,7 +626,7 @@ async function lookupProduct(code) {
   if (!res.ok) throw new Error(`lookup failed: ${res.status}`);
   const data = await res.json();
   const p = data && data.product;
-  if (!p) return { found: false, name: "", brand: "", image: "", imageHQ: "" };
+  if (!p) return { found: false, name: "", brand: "", image: "", imageHQ: "", packagingShape: "" };
 
   const name = (p.product_name_en || p.product_name || "").trim();
   const brand = (p.brands || "").split(",")[0].trim();
@@ -649,7 +652,30 @@ async function lookupProduct(code) {
     found: Boolean(name), name, brand,
     image: /^https:\/\//.test(image) ? image : "",
     imageHQ: /^https:\/\//.test(imageHQ) ? imageHQ : "",
+    packagingShape: shapeFromPackagings(p),
   };
+}
+
+/* Packaging shape for the tile silhouette: Open Food Facts structured
+   `packagings[]` components carry a shape tag (en:jar, en:bottle, …).
+   The food-contact component is the container itself; caps/lids/labels
+   are minor parts and never the shape. Unknown → "" (default bubble). */
+function shapeFromPackagings(p) {
+  const list = Array.isArray(p.packagings) ? p.packagings : [];
+  const minor = ["cap", "lid", "label", "seal", "film", "sleeve", "fastener", "tie", "ring"];
+  const usable = list.filter((x) => x && x.shape && !minor.some((m) => String(x.shape).includes(m)));
+  const primary = usable.find((x) => x.food_contact) || usable[0];
+  const raw = primary ? String(primary.shape).replace(/^en:/, "") : "";
+  if (!raw) return "";
+  if (raw.includes("bottle")) return "bottle";
+  if (raw.includes("jar")) return "jar";
+  if (raw.includes("carton")) return "carton";
+  if (raw.includes("tube")) return "tube";
+  if (raw.includes("can")) return "can";
+  if (raw.includes("box")) return "box";
+  if (raw.includes("bag") || raw.includes("pouch") || raw.includes("packet") || raw.includes("sachet")) return "bag";
+  if (raw.includes("pot") || raw.includes("tub")) return "tub";
+  return "";
 }
 
 /* ---------- confirm sheet ---------- */
@@ -790,6 +816,7 @@ function saveFromSheet() {
       if (sheetPackPhoto) item.packPhoto = sheetPackPhoto;
       if (!item.image && sheetDbImage) item.image = sheetDbImage;
       if (!item.imageHQ && sheetDbHQ) item.imageHQ = sheetDbHQ;
+      if (pending && pending.packagingShape) item.packagingShape = pending.packagingShape;
     }
     setStatus("Saved.");
   } else {
@@ -808,6 +835,7 @@ function saveFromSheet() {
       if (sheetPackPhoto) existing.packPhoto = sheetPackPhoto;
       if (packagedDate) existing.packagedDate = packagedDate;
       if (!existing.brand && pending.brand) existing.brand = pending.brand;
+      if (pending.packagingShape) existing.packagingShape = pending.packagingShape;
       setStatus(`Added. Now ${existing.qty}.`);
     } else {
       items.push({
@@ -817,6 +845,7 @@ function saveFromSheet() {
         brand: pending ? (pending.brand || "") : "",
         image: pending ? (pending.image || "") : "",
         imageHQ: pending ? (pending.imageHQ || "") : "",
+        packagingShape: pending ? (pending.packagingShape || "") : "",
         packPhoto: sheetPackPhoto || "",
         purchaseDate,
         expiryDate,
@@ -2167,7 +2196,8 @@ $("detail-edit").addEventListener("click", () => {
   closeDetail();
   openConfirmSheet({
     code: item.code || "", name: item.name, brand: item.brand || "",
-    image: item.image || "", imageHQ: item.imageHQ || "", found: true,
+    image: item.image || "", imageHQ: item.imageHQ || "",
+    packagingShape: item.packagingShape || "", found: true,
   }, item);
 });
 els.detailUsed.addEventListener("click", () => {
@@ -2273,6 +2303,29 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- init ---------- */
 
+/* One-time upgrade for items saved before packaging shapes existed:
+   items with a barcode but no packagingShape field yet get one silent
+   lookup (success or failure, the field is then set — never re-asked). */
+async function backfillPackagingShapes() {
+  const pendingItems = items.filter((it) => it.code && it.packagingShape === undefined);
+  if (!pendingItems.length) return;
+  let changed = false;
+  for (const item of pendingItems) {
+    try {
+      const p = await lookupProduct(item.code);
+      item.packagingShape = p.packagingShape || "";
+    } catch (_) {
+      item.packagingShape = "";
+    }
+    changed = true;
+  }
+  if (changed) {
+    saveItems();
+    render();
+  }
+}
+
 applyTheme();
 updateEngineNote();
 render();
+backfillPackagingShapes();
